@@ -30,7 +30,7 @@ scratch/            一次性探测脚本（不进 git）
 
 | # | 标题 | 文件 |
 |---|---|---|
-| 1 | 怎么调用 LLM 的 API | `published/articles/第1篇-怎么调用LLM的API.md` |
+| 1 | LLM 调用需要知道的事儿 | `published/articles/第1篇-怎么调用LLM的API.md` |
 | 番外 | 把两套 LLM 协议封装成一个 provider | `published/articles/番外-支持多个后端.md` |
 
 ## 跑起来

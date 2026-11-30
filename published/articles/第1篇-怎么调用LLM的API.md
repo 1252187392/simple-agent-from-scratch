@@ -1,15 +1,12 @@
-# 从零实现 Agent（一）：怎么调用 LLM 的 API
+# 从零实现 Agent（一）：LLM 调用需要知道的事儿
 
-这个系列用纯 Python 从零写一个 Agent，第一篇先把 LLM 的 API 调明白。
+这个系列用纯 Python 从零写一个 Agent，第一篇先把 LLM 的 API 调明白，因为Agent 的每一次"思考"都是一次 API 调用
 
-原因很直接：Agent 的每一次"思考"都是一次 API 调用。这件事没搞透，后面做工具调用、多轮循环、上下文管理，全都要返工。
+环境 Windows + Python 3.14 + httpx，后端用 opencode-go（OpenAI 兼容协议），模型 `deepseek-v4.1-flash`。
 
-本篇产出：
+没有 opencode-go 账号不影响复现：换成 DeepSeek 官方 API 就行，`BASE_URL` 改成 `https://api.deepseek.com`，模型用 `deepseek-chat`。接口文档见 https://api-docs.deepseek.com/zh-cn/ 。
 
-- 一个不依赖 SDK 的最小客户端，直接用 httpx
-- 流式、thinking、错误重试都能跑
-
-代码在本机跑过。环境 Windows + Python 3.14 + httpx，后端用 opencode-go（OpenAI 兼容协议），模型 `deepseek-v4.1-flash`。
+需要提醒的是，第五节关于 thinking 开关和强度控制的结论都是在 opencode-go 上测出来的。官方 API 切思考模式的方式不一样（用的是 `deepseek-reasoner` 这个模型名），参数名和行为都可能有出入，换端点后建议按第五节的方法自己验一遍。
 
 ## 目录
 
@@ -21,13 +18,11 @@
 6. [出错与重试](#六出错与重试)
 7. [小结](#七小结)
 
-只想看结论的可以直接跳到第七节的九条清单。
-
 ---
 
 ## 一、发第一个请求
 
-调一个 LLM 需要三样东西：
+LLM 基础配置：
 
 | 东西 | 从哪来 | 举例 |
 |---|---|---|
@@ -35,7 +30,7 @@
 | api key | 控制台生成 | `oc_sk_...` |
 | 模型名 | 服务商的模型列表 | `deepseek-v4.1-flash` |
 
-调用本身没什么特别的，就是往 `{base_url}/chat/completions` POST 一个 JSON。官方 openai SDK 也是这么发的，只是帮你包了重试、超时、类型检查。这里直接发，是为了看清每一步。
+调用本身没什么特别的，就是往 `{base_url}/chat/completions` POST 一个 JSON。
 
 ### 最小可跑代码
 
@@ -103,7 +98,7 @@ headers = {
 }
 ```
 
-所以"OpenAI 兼容"这个词的意思是主协议长得像，不保证不多要东西。后面如果要封装 provider，得给这个留个位置。
+所以"OpenAI 兼容"这个词的意思是主协议长得像，不保证不多要东西。
 
 ### messages 怎么写
 
@@ -120,15 +115,13 @@ messages = [
 
 | role | 作用 | 注意 |
 |---|---|---|
-| `system` | 设定角色、规则、输出格式 | 有些模型对它的服从度不高，规则要简短 |
+| `system` | 设定角色、规则、输出格式 | 对于指令跟随较弱的模型，设定尽量简单明确 |
 | `user` | 用户的输入 | 多模态时 `content` 可以变成数组 |
 | `assistant` | 模型之前的回答 | 多轮对话时要把历史回答填回来 |
 
 ### 模型不记得上一轮
 
-这条不理解，后面会一直绕不出来。
-
-想让它接着上一轮聊，你得每次把完整历史重新发一遍：
+每次调用，模型只能拿到该次的message，如果相邻两次调用想要“连续”，得每次把完整历史都放进message：
 
 ```python
 history = [
@@ -153,17 +146,17 @@ print(repr(b["content"]), b["input_tokens"])
 '你是指"在刚才的结果上再加 5"吗？我这边没有上一条具体数值/上下文，请把要加 5 的数或题目再发一下。' 36
 ```
 
-带历史它答 12。不带历史，它连"再加 5"加在什么都不确定。这里省下的 22 个 input_token，换来一句完全没用的追问。
+带历史它答 12（第一行）。不带历史（第二行），"再加 5"加在什么不确定。
 
 > 所谓"多轮对话"，是客户端在替模型记。模型本身没有记忆。
 
-历史越长，input_tokens 越大，速度越慢，钱越多。后面所有上下文管理的问题都是从这儿长出来的。
+历史越长，input_tokens 越大，速度越慢，花钱越多。
 
 ---
 
 ## 二、读响应
 
-响应里有四个字段值得看：
+响应里有四个字段需要关注：
 
 | 字段 | 位置 | 用途 |
 |---|---|---|
@@ -174,14 +167,14 @@ print(repr(b["content"]), b["input_tokens"])
 
 ### reasoning_content 是扩展字段
 
-DeepSeek 系模型加的，OpenAI 官方响应里没有。读的时候要容错：
+通常开源模型的api有，闭源模型的api没有，比如OpenAI 官方响应里没有（防蒸馏）。读的时候要容错：
 
 ```python
 content = msg.get("content") or ""
 reasoning = msg.get("reasoning_content") or ""
 ```
 
-### usage 分三项看
+### usage 明细
 
 ```json
 "usage": {
@@ -222,7 +215,7 @@ reasoning = msg.get("reasoning_content") or ""
 
 ## 三、流式
 
-非流式要等模型全部生成完才返回。流式是生成一点返回一点。
+非流式要等模型全部生成完才返回。流式是生成一点返回一点（即打字机效果）。
 
 ### 加一个参数就行
 
@@ -251,7 +244,7 @@ data: {"choices":[{"delta":{"content":"1,2,3"},"finish_reason":null}]}
 data: [DONE]
 ```
 
-三件事要记住：
+重点：
 
 1. 每帧是增量（delta），不是完整消息，要自己拼
 2. 思考（`reasoning_content`）先流完，正文（`content`）后到
@@ -320,9 +313,7 @@ print(f"首字 {first:.2f}s，总耗时 {time.time() - t0:.2f}s")
 首字 1.99s，总耗时 2.65s
 ```
 
-204 个字符的思考，最后只吐出 15 个字符的答案，而且这 204 个字符用户一个字都看不到。流式改善的是首字延迟，总耗时不变。
-
-对 Agent 还有个用处：流式过程中就能看到 `tool_calls` 的参数，不用等整轮结束。第二篇会用到。
+对 Agent 还有个用处：流式过程中就能看到 `tool_calls` 的参数，不用等整轮结束。
 
 ---
 
@@ -332,7 +323,7 @@ print(f"首字 {first:.2f}s，总耗时 {time.time() - t0:.2f}s")
 
 | 参数 | 作用 | 建议取值 |
 |---|---|---|
-| `temperature` | 输出的随机性 | 事实问答、写代码 0~0.3；创意写作 0.7~1.0 |
+| `temperature` | 输出的随机性 | 数值越大，多样性越强 |
 | `top_p` | 采样池大小 | 一般不动，别和 temperature 同时调 |
 | `max_tokens` | 这一轮输出上限 | 见第五节，thinking 模型要给足 |
 
@@ -346,7 +337,7 @@ print(f"首字 {first:.2f}s，总耗时 {time.time() - t0:.2f}s")
 
 ## 五、thinking
 
-下面五个小节全部是实测。各家对 thinking 的实现不统一，文档写了不保证生效。
+下面五个小节全部是实测。各家对 thinking 的实现不统一，以实际测试为准。
 
 ### 先确认它开没开
 
@@ -406,27 +397,28 @@ none   [0, 0, 0]
 
 `high`（中位数 76）比 `low`（99）还少，而且同一个配置三次能差一倍。这个端点的强度映射是乱的，要严格控制成本只能全关，或者换模型。
 
-我一开始用"1+1 等于几"测，五个参数全是 20 token 左右，看起来完全一样。后来换成需要多步推理的题才看出差别。简单题的思考本来就短，参数根本没机会起作用。
-
 ### 关掉思考，推理搬了个家
 
-同一道题跑两轮，每轮分别开关一次思考：
+同一道题，开一次思考、关一次，把 `reasoning` 和 `content` 的原文都打出来：
 
 ```python
-for i in range(2):
-    on = call(max_tokens=1200)
-    off = call(max_tokens=1200, reasoning_effort="none")
-    print(f"第{i+1}次  开思考 总{on['out_tokens']:3d} token  "
-          f"关思考 总{off['out_tokens']:3d} token（正文 {len(off['content'])} 字符）")
+on = call(max_tokens=1200)
+off = call(max_tokens=1200, reasoning_effort="none")
+
+for tag, r in [("开思考", on), ("关思考", off)]:
+    print(f"{tag} reasoning: {r['reasoning'][:70]!r} …(共 {len(r['reasoning'])} 字符)")
+    print(f"{tag} content  : {r['content']!r}")
 ```
 ```
-第1次  开思考 总 78 token  关思考 总 39 token（正文 60 字符）
-第2次  开思考 总 60 token  关思考 总 66 token（正文 103 字符）
+开思考 reasoning: 'We need answer Chinese math. Need solve. Need only final two numbers f' …(共 236 字符)
+开思考 content  : '120,40'
+关思考 reasoning: '' …(共 0 字符)
+关思考 content  : '设乙仓库存粮为 x 吨，则甲仓库存粮为 3x 吨。  \n根据题意：3x - 40 = x + 40  \n解得：2x = 80，x = 40。  \n所以甲仓库原来有 120 吨，乙仓库原来有 40 吨。  \n\n120,40'
 ```
 
-第一轮省了一半，第二轮反而多了 6 个。看关思考之后的正文就明白为什么：它先把题意写成 LaTeX 公式，再一步步解方程，最后才给出 `120,40`，整段 60 到 103 个字符。
+开思考的时候，236 个字符的推理全在 `reasoning` 里，`content` 只有干净的两个数字。关掉之后 `reasoning` 空了，但那 236 个字符的活一点没少干，只是搬进了 `content`，一路算给你看。
 
-推理没消失，只是从 `reasoning_content` 挪进了 `content`。省不省钱取决于它挪了多少进正文，但正文被污染是每次都会发生的。
+推理没消失，只是从 `reasoning_content` 挪进了 `content`。省不省钱取决于它挪了多少进正文，但正文被污染是每次都会发生的。 
 
 对 Agent 是坏消息。第二篇要让模型输出工具调用的 JSON，关掉思考后它会在 JSON 前面写一堆推导，解析器得能跳过这些噪声。省下来的钱，会在解析上还回去。
 
@@ -444,11 +436,11 @@ mt=60   reasoning=60   content='' finish=length
 mt=300  reasoning=65   content='120,40' finish=stop
 ```
 
-设 20 的时候，思考把 20 个 token 全吃光，正文一个字没有，`finish_reason` 是 `length`，但不会报任何错。
+设 20 的时候，`finish_reason` 是 `length`， 思考把 20 个 token 全吃光，正文一个字没有。
 
 > 模型没答错，是它的预算在思考阶段就用完了。
 
-所以 thinking 模型下 `max_tokens` 要给足。我的经验是正常输出量的 3 到 5 倍。按非 thinking 模型的习惯设 200、300，会经常拿到空回答，排查起来很费时间。
+所以 thinking 模型下 `max_tokens` 要给足，拿到空回答时可以排查下这个点。
 
 ---
 
@@ -564,20 +556,6 @@ for name, model in [("正常", MODEL), ("套餐不含", "glm-5.2"),
 
 - 用裸 httpx 打通了 LLM 调用，没有用任何 SDK
 - 流式、thinking、错误重试都跑过真实数据
-
-九条结论，每条都能复现：
-
-| # | 结论 |
-|---|---|
-| 1 | "OpenAI 兼容"的端点可能还要求额外的 header |
-| 2 | 多轮对话是客户端重放历史，模型本身无状态 |
-| 3 | 思考在 `reasoning_content`，先于正文流到 |
-| 4 | 六种关思考写法只有两种真正生效，其余静默忽略 |
-| 5 | 强度控制不可靠，`high` 可能比 `low` 思考更少 |
-| 6 | 关思考省钱，但推理会搬进正文污染输出 |
-| 7 | `max_tokens` 包含思考 token，设小了正文为空 |
-| 8 | 同一个 400 有四种含义，重试策略必须绑错误类型 |
-| 9 | 配置里列出的模型不代表能用，6 个里只有 2 个跑通 |
 
 ### 可选阅读：支持多个后端
 

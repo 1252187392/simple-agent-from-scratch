@@ -31,6 +31,7 @@ def call(**params):
     u = d["usage"]
     return {
         "content": (d["choices"][0]["message"].get("content") or "").strip(),
+        "reasoning": (d["choices"][0]["message"].get("reasoning_content") or "").strip(),
         "finish_reason": d["choices"][0].get("finish_reason"),
         "out_tokens": u.get("completion_tokens", 0),
         "reasoning_tokens": (u.get("completion_tokens_details") or {})
