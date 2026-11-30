@@ -4,7 +4,7 @@ import nbformat as nbf
 from nbclient import NotebookClient
 
 ROOT = Path.home() / "agent-from-scratch"
-NB_DIR = ROOT / "published" / "notebooks"
+NB_DIR = ROOT / "published" / "ch01-llm-api"
 NB_DIR.mkdir(parents=True, exist_ok=True)
 
 nb = nbf.v4.new_notebook()
@@ -19,10 +19,10 @@ code = lambda s: cells.append(nbf.v4.new_code_cell(s.strip("\n")))
 md("""
 # 从零实现 Agent（一）：怎么调用 LLM 的 API
 
-这是可执行的配套 notebook。逻辑都在 `../code/` 的 `.py` 文件里，这里只负责**调用和展示真实输出**，
+这是可执行的配套 notebook。逻辑都在 `./code/` 的 `.py` 文件里，这里只负责**调用和展示真实输出**，
 所以你可以改任何一个参数重跑，看到的数据就是刚生成的。
 
-配套文章：`../articles/第1篇-怎么调用LLM的API.md`
+配套文章：`./article.md`
 
 > 覆盖正文第 1~6 节。Anthropic 协议和 provider 封装拆到了番外篇。
 """)
@@ -33,8 +33,8 @@ from pathlib import Path
 import httpx
 import pandas as pd
 
-# 把配套代码加进路径：逻辑不在这个 notebook 里重复实现
-EP = Path.cwd().parent / "code"
+# 把本章代码加进路径：逻辑不在这个 notebook 里重复实现
+EP = Path.cwd() / "code"
 sys.path.insert(0, str(EP))
 
 import config
@@ -284,9 +284,9 @@ md("""
 
 Anthropic 协议、provider 封装、配置化接入这三块看结构更清楚，已经拆成独立的番外篇：
 
-`../articles/番外-支持多个后端.md`
+`../aux01-provider/article.md`
 
-主线第 1 篇：`../articles/第1篇-怎么调用LLM的API.md`
+主线第 1 篇：`./article.md`
 
 下一篇让模型输出工具调用，不依赖 API 原生的 function calling，自己在 prompt 和解析器这一层做。
 """)

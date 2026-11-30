@@ -6,7 +6,7 @@ from pathlib import Path
 import markdown
 
 ROOT = Path(__file__).resolve().parent.parent
-ARTICLES = ROOT / "published" / "articles"
+ARTICLES = ROOT / "published"
 OUT = ROOT / "drafts" / "preview"
 
 CSS = """
@@ -38,16 +38,17 @@ ul,ol { padding-left:1.8em; } li { margin:.3em 0; }
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for src in sorted(ARTICLES.glob("*.md")):
+    for src in sorted(ARTICLES.glob("*/article.md")):
         body = markdown.markdown(
             src.read_text(encoding="utf-8"),
             extensions=["tables", "fenced_code", "toc", "codehilite", "sane_lists"],
             extension_configs={"codehilite": {"noclasses": True}},
         )
+        chapter = src.parent.name
         html = f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{src.stem}</title><style>{CSS}</style></head><body>{body}</body></html>"""
-        dst = OUT / (src.stem + ".html")
+<title>{chapter}</title><style>{CSS}</style></head><body>{body}</body></html>"""
+        dst = OUT / f"{chapter}.html"
         dst.write_text(html, encoding="utf-8")
         print(f"{dst.relative_to(ROOT)}  ({len(html)/1024:.1f} KB)")
 

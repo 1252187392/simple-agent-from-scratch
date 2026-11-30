@@ -4,7 +4,7 @@
 
 环境 Windows + Python 3.14 + httpx，后端用 opencode-go（OpenAI 兼容协议），模型 `deepseek-v4.1-flash`。
 
-没有 opencode-go 账号不影响复现：换成 DeepSeek 官方 API 就行，`BASE_URL` 改成 `https://api.deepseek.com`，模型用 `deepseek-chat`。接口文档见 https://api-docs.deepseek.com/zh-cn/ 。
+没有 opencode-go 账号不影响复现：换成 DeepSeek 官方 API 就行，接口文档见 https://api-docs.deepseek.com/zh-cn/ 。
 
 需要提醒的是，第五节关于 thinking 开关和强度控制的结论都是在 opencode-go 上测出来的。官方 API 切思考模式的方式不一样（用的是 `deepseek-reasoner` 这个模型名），参数名和行为都可能有出入，换端点后建议按第五节的方法自己验一遍。
 

@@ -7,7 +7,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ARTICLES = ROOT / "published" / "articles"
+# 每章一个目录，文章统一叫 article.md
+ARTICLES = ROOT / "published"
 
 
 def check(path: Path) -> list[str]:
@@ -42,14 +43,15 @@ def check(path: Path) -> list[str]:
 
 
 def main():
-    if not ARTICLES.exists():
-        sys.exit(f"找不到 {ARTICLES}")
+    files = sorted(ARTICLES.glob("*/article.md"))
+    if not files:
+        sys.exit(f"{ARTICLES} 下没有 */article.md")
     total = 0
-    for p in sorted(ARTICLES.glob("*.md")):
+    for p in files:
         issues = check(p)
         total += len(issues)
         flag = "OK" if not issues else f"{len(issues)} 个问题"
-        print(f"{p.name:32s} {flag}")
+        print(f"{p.parent.name:24s} {flag}")
         for msg in issues:
             print(f"    - {msg}")
     print(f"\n合计 {total} 个问题")
