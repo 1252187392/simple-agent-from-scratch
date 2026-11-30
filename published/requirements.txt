@@ -1,0 +1,5 @@
+httpx>=0.27
+
+# notebook 还需要（在 published/notebooks 下单独装也可以）
+pandas>=2.0
+jupyterlab>=4.0

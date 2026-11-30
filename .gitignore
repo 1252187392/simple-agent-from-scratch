@@ -1,0 +1,24 @@
+# ── 密钥：任何情况下都不提交 ──
+.env
+*.env
+!.env.example
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ── Jupyter ──
+.ipynb_checkpoints/
+
+# ── 过程产物的生成文件 ──
+drafts/preview/
+
+# ── 一次性探测脚本 ──
+scratch/
+
+# ── 系统 ──
+.DS_Store
+Thumbs.db
