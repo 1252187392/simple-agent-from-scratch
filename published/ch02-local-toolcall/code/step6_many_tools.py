@@ -2,7 +2,9 @@
 工具变多之后：选错率、prompt 成本、一次要多个调用怎么办。
 
 跑法：  python step6_many_tools.py
-        python step6_many_tools.py --param   # 只跑参数语义那组
+        python step6_many_tools.py --param     # 参数语义
+        python step6_many_tools.py --parallel  # 多块
+        python step6_many_tools.py --schema    # 散文说明 vs JSON Schema
 """
 import json
 import re
@@ -16,24 +18,25 @@ HEADERS = {
     **EXTRA_HEADERS,
 }
 
-# 工具目录：名字 + 一句话说明 + 参数
+# 工具目录：名字 -> (说明, {参数: 类型})
 CATALOG = {
-    "base64_encode": ("把文本编码成 base64", ["text"]),
-    "count_words": ("统计一个文件的字符数和行数", ["path"]),
-    "calc": ("计算一个算术表达式", ["expr"]),
-    "read_file": ("读取文件的全部内容", ["path"]),
-    "list_dir": ("列出目录下的文件", ["path"]),
-    "search_text": ("在目录里搜关键字，返回命中的行", ["keyword", "path"]),
-    "get_time": ("获取当前时间和日期", []),
-    "hash_text": ("对文本计算哈希值", ["text", "algo"]),
-    "base64_decode": ("把 base64 字符串解码回文本", ["text"]),
-    "json_format": ("格式化一段 JSON 文本", ["text"]),
-    "random_num": ("生成一个随机整数", ["n"]),
-    "fetch_url": ("抓取网页的正文", ["url"]),
-    "send_email": ("发送一封邮件", ["to", "subject", "body"]),
-    "create_dir": ("创建目录", ["path"]),
-    "delete_file": ("删除文件", ["path"]),
-    "rename_file": ("重命名文件", ["old", "new"]),
+    "base64_encode": ("把文本编码成 base64", {"text": "string"}),
+    "count_words": ("统计一个文件的字符数和行数", {"path": "string"}),
+    "calc": ("计算一个算术表达式", {"expr": "string"}),
+    "read_file": ("读取文件的全部内容", {"path": "string"}),
+    "list_dir": ("列出目录下的文件", {"path": "string"}),
+    "search_text": ("在文件里搜关键字，返回命中的行",
+                    {"keyword": "string", "path": "string", "limit": "integer"}),
+    "get_time": ("获取当前时间和日期", {}),
+    "hash_text": ("对文本计算哈希值", {"text": "string", "algo": "string"}),
+    "base64_decode": ("把 base64 字符串解码回文本", {"text": "string"}),
+    "json_format": ("格式化一段 JSON 文本", {"text": "string"}),
+    "random_num": ("生成一个随机整数", {"n": "integer"}),
+    "fetch_url": ("抓取网页的正文", {"url": "string"}),
+    "send_email": ("发送一封邮件", {"to": "string", "subject": "string", "body": "string"}),
+    "create_dir": ("创建目录", {"path": "string"}),
+    "delete_file": ("删除文件", {"path": "string"}),
+    "rename_file": ("重命名文件", {"old": "string", "new": "string"}),
 }
 
 # 两个目标任务排在最前，否则"2 个工具"那一档根本没有答案可选
@@ -48,17 +51,39 @@ FORMAT_LINE = """需要调用工具时，只输出一个 JSON 代码块，不要
 ```"""
 
 
-def build_system(n):
-    lines = []
-    for name in ORDER[:n]:
-        desc, args = CATALOG[name]
-        lines.append(f"- {name}({', '.join(args)})：{desc}")
-    return f"""你是一个会使用工具的助手。可用工具：
+def schema_of(name):
+    """按目录生成原生 tools 参数形状的 schema。"""
+    desc, props = CATALOG[name]
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": desc,
+            "parameters": {
+                "type": "object",
+                "properties": {k: {"type": t} for k, t in props.items()},
+                "required": list(props),
+                "additionalProperties": False,
+            },
+        },
+    }
 
-{chr(10).join(lines)}
 
-{FORMAT_LINE}
-"""
+def build_system(n, mode="schema"):
+    """mode: prose 散文 / schema 紧凑 JSON / schema_pretty 缩进 JSON。"""
+    names = ORDER[:n]
+    if mode in ("schema", "schema_pretty"):
+        indent = 2 if mode == "schema_pretty" else None
+        dump = json.dumps([schema_of(x) for x in names], ensure_ascii=False, indent=indent)
+        header = "可用工具用 JSON Schema 描述：\n\n" + dump
+    else:
+        lines = []
+        for name in names:
+            desc, props = CATALOG[name]
+            args = ", ".join(f"{k}: {t}" for k, t in props.items())
+            lines.append(f"- {name}({args})：{desc}")
+        header = "可用工具：\n\n" + "\n".join(lines)
+    return f"你是一个会使用工具的助手。{header}\n\n{FORMAT_LINE}\n"
 
 
 def chat(messages, **params):
@@ -117,19 +142,18 @@ def exp_parallel():
     print("\n─── 一次要多个结果：约定怎么写，模型就怎么做 ───")
     task = "同时做两件事：算 12*34，再算 56*78。两个块都要输出。"
 
-    docs = "- calc(expr)：计算算术表达式"
-    strict = f"""你是一个会使用工具的助手。可用工具：
+    strict = f"""你是一个会使用工具的助手。可用工具用 JSON Schema 描述：
 
-{docs}
+{json.dumps([schema_of("calc")], ensure_ascii=False, indent=2)}
 
 需要调用工具时，只输出一个 JSON 代码块，不要输出别的文字：
 ```tool
 {{"name": "工具名", "arguments": {{"参数名": "参数值"}}}}
 ```"""
 
-    multi = f"""你是一个会使用工具的助手。可用工具：
+    multi = f"""你是一个会使用工具的助手。可用工具用 JSON Schema 描述：
 
-{docs}
+{json.dumps([schema_of("calc")], ensure_ascii=False, indent=2)}
 
 需要调用工具时输出 JSON 代码块，可以一次输出多个，每块之间空一行：
 ```tool
@@ -152,13 +176,13 @@ def exp_parallel():
 def exp_param_semantics():
     """参数说明写不清，模型会自己拍一个值。"""
     print("\n─── 参数的语义没写清，模型就自己编一个 ───")
-    system = """你是一个会使用工具的助手。可用工具：
+    system = f"""你是一个会使用工具的助手。可用工具用 JSON Schema 描述：
 
-- search_text(keyword, path, limit)：在 path 下搜关键字，limit 是最多返回几条
+{json.dumps([schema_of("search_text")], ensure_ascii=False, indent=2)}
 
 需要调用工具时，只输出一个 JSON 代码块：
 ```tool
-{"name": "工具名", "arguments": {"参数名": "参数值"}}
+{{"name": "工具名", "arguments": {{"参数名": "参数值"}}}}
 ```"""
     for task in ["在 notes.txt 里搜“预算”，最多返回 2 条",
                  "在 notes.txt 里搜“剩余”，返回全部命中"]:
@@ -171,6 +195,26 @@ def exp_param_semantics():
             print(f"  {task} -> {args}")
 
 
+def exp_schema(runs=3):
+    """同一批工具，散文说明 vs JSON Schema。"""
+    print("\n─── 工具声明：散文说明 vs JSON Schema（8 个工具）───")
+    task = "在 notes.txt 里搜“预算”，最多返回 2 条"
+    for mode, label in [("prose", "散文"), ("schema", "紧凑schema"),
+                        ("schema_pretty", "缩进schema")]:
+        system = build_system(8, mode)
+        hit_name = hit_type = 0
+        for _ in range(runs):
+            content, pt, _ = chat([{"role": "system", "content": system},
+                                   {"role": "user", "content": task}],
+                                  max_tokens=400, temperature=0.2)
+            got = blocks(content)
+            args = got[0]["arguments"] if got else {}
+            hit_name += (got and got[0]["name"] == "search_text")
+            hit_type += isinstance(args.get("limit"), int)
+        print(f"  {label:6s} 选对工具 {hit_name}/{runs}  limit 是整数 {hit_type}/{runs}  "
+              f"prompt_tokens={pt}")
+
+
 if __name__ == "__main__":
     import sys
     if "--param" in sys.argv:
@@ -178,6 +222,9 @@ if __name__ == "__main__":
         raise SystemExit
     if "--parallel" in sys.argv:
         exp_parallel()
+        raise SystemExit
+    if "--schema" in sys.argv:
+        exp_schema()
         raise SystemExit
     rows = exp_tool_count()
     with open("tools_count.json", "w", encoding="utf-8") as f:

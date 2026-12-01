@@ -35,7 +35,23 @@ def chat(messages, model=MODEL, **params):
     return data["choices"][0]["message"].get("content") or "", data["choices"][0].get("finish_reason")
 
 
-TOOL_DOC = "- write_note(title, body)：把一条笔记追加到 notes.log，body 可以是多行文本"
+TOOL_SCHEMA = [{
+    "type": "function",
+    "function": {
+        "name": "write_note",
+        "description": "把一条笔记追加写入 notes.log。需要保存文本时用它。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "笔记标题"},
+                "body": {"type": "string", "description": "笔记正文，可以是多行文本"},
+            },
+            "required": ["title", "body"],
+            "additionalProperties": False,
+        },
+    },
+}]
+TOOL_DOC = json.dumps(TOOL_SCHEMA, ensure_ascii=False, indent=2)
 
 TASK = ('调用 write_note，标题是"静夜思"，正文是这首诗的完整四句：'
         '床前明月光，疑是地上霜。举头望明月，低头思故乡。')
@@ -82,7 +98,7 @@ PARSERS = {"json": parse_json, "xml": parse_xml}
 
 
 def build_system(fmt_text, with_shot, fmt_name):
-    s = f"你是一个会使用工具的助手。可用工具：\n\n{TOOL_DOC}\n\n{fmt_text}\n"
+    s = f"你是一个会使用工具的助手。可用工具用 JSON Schema 描述：\n\n{TOOL_DOC}\n\n{fmt_text}\n"
     if with_shot:
         s += FEW_SHOTS[fmt_name]
     return s
@@ -105,19 +121,30 @@ def check(content, fmt_name):
 
 
 # ── 实验 A：不给格式约定 ─────────────────────────────────
-def exp_a():
-    sys_prompt = f"你是一个会使用工具的助手。可用工具：\n\n{TOOL_DOC}\n"
-    print("─── A. 完全不给格式约定，5 次采样 ───")
-    shapes = []
-    for i in range(5):
-        content, _ = chat([{"role": "system", "content": sys_prompt},
-                           {"role": "user", "content": TASK}],
-                          max_tokens=600, temperature=0.2)
-        tags = re.findall(r"<[^>]*tool[^>]*>|```\w*|DSML", content)
-        shapes.append(" ".join(tags))
-        print(f"  第 {i+1} 次: {tags}")
-        print(f"          {content[:150]!r}")
-    print(f"  5 次里出现了 {len(set(shapes))} 种写法\n")
+def exp_a(times=5):
+    """只给工具声明、不给输出格式，看模型自己怎么组织调用。"""
+    prose = "- write_note(title, body)：把一条笔记追加到 notes.log"
+    for mode, header in [("prose", prose), ("schema", TOOL_DOC)]:
+        sys_prompt = ("你是一个会使用工具的助手。可用工具：\n\n" + header + "\n")
+        print(f"─── A. 只给{mode}声明，不给输出格式，{times} 次采样 ───")
+        shapes = []
+        for i in range(times):
+            content, _ = chat([{"role": "system", "content": sys_prompt},
+                               {"role": "user", "content": TASK}],
+                              max_tokens=600, temperature=0.2)
+            if "DSML" in content:
+                shape = "原生特殊token（DSML）"
+            elif "<tool_call" in content:
+                shape = "<tool_call> 标签"
+            elif "```tool" in content:
+                shape = "```tool 代码块"
+            else:
+                shape = "其它"
+            shapes.append(shape)
+            print(f"  第 {i+1} 次: {shape}")
+            print(f"          {content[:130]!r}")
+        from collections import Counter
+        print(f"  {times} 次分布: {dict(Counter(shapes))}\n")
     return shapes
 
 

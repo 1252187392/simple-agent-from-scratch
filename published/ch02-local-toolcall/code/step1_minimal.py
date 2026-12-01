@@ -1,5 +1,5 @@
 """
-最简版：不传 tools 参数，用一段 JSON 约定让模型"调用"函数。
+最简版：不传 tools 参数，用 JSON Schema 描述工具，用 JSON 代码块调用。
 
 跑法：  python step1_minimal.py
 """
@@ -55,15 +55,54 @@ def read_file(path, limit=2000):
 TOOLS = {"calc": calc, "read_file": read_file}
 
 
-# ── 约定格式：写在 system prompt 里 ──────────────────────
-SYSTEM = """你是一个会使用工具的助手。可用工具：
+# ── 工具声明：和原生 tools 参数一模一样的 JSON Schema ──────
+TOOLS_SCHEMA = [
+    {
+        "type": "function",
+        "function": {
+            "name": "calc",
+            "description": ("计算一个算术表达式，支持 + - * / 和括号。"
+                            "需要精确计算时用它，不要自己心算。"
+                            "不要用它做字符串、比较或赋值。"),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "expr": {"type": "string",
+                             "description": "要计算的表达式，例如 1234*5678"}
+                },
+                "required": ["expr"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": ("读取文本文件的全部内容（最多返回 2000 字符）。"
+                            "需要看文件里写了什么时用它，不要猜文件内容。"),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "文件路径，相对当前目录"},
+                    "limit": {"type": "integer", "description": "最多读多少字符，默认 2000"},
+                },
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
 
-- calc(expr)：计算算术表达式，例如 1234*5678
-- read_file(path)：读文件内容
+
+# ── 约定格式：schema 放进 prompt，输出格式也写死 ────────────
+SYSTEM = f"""你是一个会使用工具的助手。可用工具用 JSON Schema 描述如下：
+
+{json.dumps(TOOLS_SCHEMA, ensure_ascii=False, indent=2)}
 
 需要调用工具时，只输出一个 JSON 代码块，不要输出别的文字：
 ```tool
-{"name": "工具名", "arguments": {"参数名": "参数值"}}
+{{"name": "工具名", "arguments": {{"参数名": "参数值"}}}}
 ```
 
 工具结果会以「工具结果：...」的形式返回给你。

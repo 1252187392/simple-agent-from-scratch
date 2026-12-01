@@ -32,11 +32,11 @@ def chat(messages, **params):
 
 # ── 工具 ────────────────────────────────────────────────
 # 直接用第一节写好的那两个，不重新实现一遍
-from step1_minimal import calc, read_file
+from step1_minimal import calc, read_file, TOOLS_SCHEMA
 
 TOOLS = {"calc": calc, "read_file": read_file}
-TOOL_DOC = ("- calc(expr)：计算算术表达式，例如 1234*5678\n"
-            "- read_file(path)：读文件内容")
+# 工具声明用原生 tools 参数那套 JSON Schema，三种格式共用
+TOOL_DOC = json.dumps(TOOLS_SCHEMA, ensure_ascii=False, indent=2)
 
 
 # ── 三种格式：只是 system prompt 和解析函数不同 ──────────
@@ -72,7 +72,7 @@ def parse_react(text):
 
 FORMATS = {
     "json": {
-        "system": f"""你是一个会使用工具的助手。可用工具：
+        "system": f"""你是一个会使用工具的助手。可用工具用 JSON Schema 描述：
 
 {TOOL_DOC}
 
@@ -90,7 +90,7 @@ FORMATS = {
         "fake": r"工具结果：",
     },
     "xml": {
-        "system": f"""你是一个会使用工具的助手。可用工具：
+        "system": f"""你是一个会使用工具的助手。可用工具用 JSON Schema 描述：
 
 {TOOL_DOC}
 
@@ -103,7 +103,7 @@ FORMATS = {
         "fake": r"<result>",
     },
     "react": {
-        "system": f"""你是一个会使用工具的助手。可用工具：
+        "system": f"""你是一个会使用工具的助手。可用工具用 JSON Schema 描述：
 
 {TOOL_DOC}
 

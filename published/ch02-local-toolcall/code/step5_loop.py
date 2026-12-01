@@ -12,7 +12,7 @@ import re
 
 import httpx
 from config import BASE_URL, API_KEY, MODEL, EXTRA_HEADERS
-from step1_minimal import calc, read_file
+from step1_minimal import calc, read_file, TOOLS_SCHEMA
 
 HEADERS = {
     "Authorization": f"Bearer {API_KEY}",
@@ -20,15 +20,30 @@ HEADERS = {
     **EXTRA_HEADERS,
 }
 
-SYSTEM = """你是一个会使用工具的助手。可用工具：
+WRITE_NOTE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "write_note",
+        "description": "把一条笔记追加写入 notes.log。需要保存文本时用它。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "笔记标题"},
+                "body": {"type": "string", "description": "笔记正文，可以是多行文本"},
+            },
+            "required": ["title", "body"],
+            "additionalProperties": False,
+        },
+    },
+}
 
-- calc(expr)：计算算术表达式
-- read_file(path)：读文件内容
-- write_note(title, body)：把一条笔记追加到 notes.log
+SYSTEM = f"""你是一个会使用工具的助手。可用工具用 JSON Schema 描述：
+
+{json.dumps(TOOLS_SCHEMA + [WRITE_NOTE_SCHEMA], ensure_ascii=False, indent=2)}
 
 需要调用工具时，只输出一个 JSON 代码块，不要输出别的文字：
 ```tool
-{"name": "工具名", "arguments": {"参数名": "参数值"}}
+{{"name": "工具名", "arguments": {{"参数名": "参数值"}}}}
 ```
 
 工具结果会以「工具结果：...」返回。任务完成后输出：
