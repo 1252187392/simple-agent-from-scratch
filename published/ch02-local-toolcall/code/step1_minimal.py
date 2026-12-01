@@ -1,0 +1,124 @@
+"""
+最简版：不传 tools 参数，用一段文本约定让模型"调用"函数。
+
+跑法：  python step1_minimal.py
+"""
+import ast
+import json
+import operator
+import re
+
+import httpx
+from config import BASE_URL, API_KEY, MODEL, EXTRA_HEADERS
+
+HEADERS = {
+    "Authorization": f"Bearer {API_KEY}",
+    "Content-Type": "application/json",
+    **EXTRA_HEADERS,
+}
+
+
+def chat(messages, **params):
+    body = {"model": MODEL, "messages": messages, **params}
+    resp = httpx.post(f"{BASE_URL}/chat/completions", headers=HEADERS, json=body, timeout=180)
+    if resp.status_code != 200:
+        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+    return resp.json()["choices"][0]["message"].get("content") or ""
+
+
+# ── 工具本身：普通的 Python 函数 ──────────────────────────
+_OPS = {ast.Add: operator.add, ast.Sub: operator.sub,
+        ast.Mult: operator.mul, ast.Div: operator.truediv}
+
+
+def _eval(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return node.value
+    if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
+        return _OPS[type(node.op)](_eval(node.left), _eval(node.right))
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        return -_eval(node.operand)
+    raise ValueError("表达式里只允许数字和 + - * /")
+
+
+def calc(expr):
+    """算一个算术表达式。用 ast 走一遍，避免 eval 执行任意代码。"""
+    return _eval(ast.parse(expr, mode="eval").body)
+
+
+def read_file(path, limit=2000):
+    """读文件前 limit 个字符。"""
+    with open(path, encoding="utf-8") as f:
+        return f.read()[:limit]
+
+
+TOOLS = {"calc": calc, "read_file": read_file}
+
+
+# ── 约定格式：写在 system prompt 里 ──────────────────────
+SYSTEM = """你是一个会使用工具的助手。可用工具：
+
+- calc(expr)：计算算术表达式，例如 1234*5678
+- read_file(path)：读文件内容
+
+需要调用工具时，只输出一个工具块，不要输出别的文字：
+<tool name="工具名"><arg name="参数名">参数值</arg></tool>
+
+工具结果会以 <result>...</result> 的形式返回给你。
+任务完成后，输出 <final>最终答案</final>。
+"""
+
+
+# ── 解析：从文本里把工具块抠出来 ─────────────────────────
+CALL_RE = re.compile(r'<tool\s+name="([\w-]+)"\s*>(.*?)</tool>', re.S)
+ARG_RE = re.compile(r'<arg\s+name="([\w-]+)"\s*>(.*?)</arg>', re.S)
+
+
+def parse_call(text):
+    """没有工具块就返回 None（视为任务结束）。"""
+    m = CALL_RE.search(text)
+    if not m:
+        return None
+    return {"name": m.group(1),
+            "arguments": {k: v.strip() for k, v in ARG_RE.findall(m.group(2))}}
+
+
+# ── 循环：调模型 → 解析 → 执行 → 结果回灌 ────────────────
+def run(task, max_steps=6, verbose=True):
+    messages = [{"role": "system", "content": SYSTEM},
+                {"role": "user", "content": task}]
+    for step in range(1, max_steps + 1):
+        content = chat(messages, max_tokens=800, temperature=0.2)
+        messages.append({"role": "assistant", "content": content})
+        if verbose:
+            print(f"\n[第 {step} 轮] 模型输出：\n{content}")
+
+        call = parse_call(content)
+        if call is None:                       # 没有工具块 = 结束
+            final = re.sub(r"</?final>", "", content).strip()
+            return final.strip()
+
+        fn = TOOLS.get(call["name"])
+        try:
+            result = fn(**call["arguments"]) if fn else f"没有这个工具：{call['name']}"
+        except Exception as e:
+            result = f"工具执行出错：{e}"
+
+        result = str(result)[:2000]
+        if verbose:
+            print(f"[执行] {call['name']}({call['arguments']}) -> {result[:200]!r}")
+        # 结果当作一条 user 消息回灌，模型下一轮才看得见
+        messages.append({"role": "user", "content": f"<result>{result}</result>"})
+    return "达到步数上限"
+
+
+if __name__ == "__main__":
+    tasks = [
+        "读 notes.txt 里的预算，把它乘以 8，告诉我结果",
+        "读 README.md 的第一行，告诉我写了什么",      # 这个文件不存在
+    ]
+    for task in tasks:
+        print("=" * 70)
+        print("任务：", task)
+        answer = run(task)
+        print("\n最终答案：", answer)
