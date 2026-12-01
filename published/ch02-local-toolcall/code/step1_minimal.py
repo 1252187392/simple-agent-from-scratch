@@ -1,5 +1,5 @@
 """
-最简版：不传 tools 参数，用一段文本约定让模型"调用"函数。
+最简版：不传 tools 参数，用一段 JSON 约定让模型"调用"函数。
 
 跑法：  python step1_minimal.py
 """
@@ -49,7 +49,7 @@ def calc(expr):
 def read_file(path, limit=2000):
     """读文件前 limit 个字符。"""
     with open(path, encoding="utf-8") as f:
-        return f.read()[:limit]
+        return f.read()[:int(limit)]
 
 
 TOOLS = {"calc": calc, "read_file": read_file}
@@ -61,26 +61,40 @@ SYSTEM = """你是一个会使用工具的助手。可用工具：
 - calc(expr)：计算算术表达式，例如 1234*5678
 - read_file(path)：读文件内容
 
-需要调用工具时，只输出一个工具块，不要输出别的文字：
-<tool name="工具名"><arg name="参数名">参数值</arg></tool>
+需要调用工具时，只输出一个 JSON 代码块，不要输出别的文字：
+```tool
+{"name": "工具名", "arguments": {"参数名": "参数值"}}
+```
 
-工具结果会以 <result>...</result> 的形式返回给你。
-任务完成后，输出 <final>最终答案</final>。
+工具结果会以「工具结果：...」的形式返回给你。
+任务完成后，输出：
+```final
+最终答案
+```
 """
 
 
-# ── 解析：从文本里把工具块抠出来 ─────────────────────────
-CALL_RE = re.compile(r'<tool\s+name="([\w-]+)"\s*>(.*?)</tool>', re.S)
-ARG_RE = re.compile(r'<arg\s+name="([\w-]+)"\s*>(.*?)</arg>', re.S)
+# ── 解析：从文本里把 JSON 块抠出来 ──────────────────────
+TOOL_RE = re.compile(r"```tool\s*(\{.*?\})\s*```", re.S)
+FINAL_RE = re.compile(r"```final\s*(.*?)\s*```", re.S)
 
 
 def parse_call(text):
     """没有工具块就返回 None（视为任务结束）。"""
-    m = CALL_RE.search(text)
+    m = TOOL_RE.search(text)
     if not m:
         return None
-    return {"name": m.group(1),
-            "arguments": {k: v.strip() for k, v in ARG_RE.findall(m.group(2))}}
+    try:
+        obj = json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return None                      # 坏 JSON 当成没解析到，交给上层重试
+    return {"name": obj.get("name"),
+            "arguments": obj.get("arguments") or {}}
+
+
+def parse_final(text):
+    m = FINAL_RE.search(text)
+    return m.group(1).strip() if m else text.strip()
 
 
 # ── 循环：调模型 → 解析 → 执行 → 结果回灌 ────────────────
@@ -95,8 +109,7 @@ def run(task, max_steps=6, verbose=True):
 
         call = parse_call(content)
         if call is None:                       # 没有工具块 = 结束
-            final = re.sub(r"</?final>", "", content).strip()
-            return final.strip()
+            return parse_final(content)
 
         fn = TOOLS.get(call["name"])
         try:
@@ -108,7 +121,7 @@ def run(task, max_steps=6, verbose=True):
         if verbose:
             print(f"[执行] {call['name']}({call['arguments']}) -> {result[:200]!r}")
         # 结果当作一条 user 消息回灌，模型下一轮才看得见
-        messages.append({"role": "user", "content": f"<result>{result}</result>"})
+        messages.append({"role": "user", "content": f"工具结果：{result}"})
     return "达到步数上限"
 
 

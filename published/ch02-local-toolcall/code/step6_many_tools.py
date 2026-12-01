@@ -2,6 +2,7 @@
 工具变多之后：选错率、prompt 成本、一次要多个调用怎么办。
 
 跑法：  python step6_many_tools.py
+        python step6_many_tools.py --param   # 只跑参数语义那组
 """
 import json
 import re
@@ -41,8 +42,10 @@ ORDER = ["base64_encode", "count_words"] + [k for k in CATALOG
 TASKS = [("把字符串 hello 转成 base64", "base64_encode"),
          ("统计 notes.txt 有多少个字符", "count_words")]
 
-FORMAT_LINE = """需要调用工具时，只输出一个工具块，不要输出别的文字：
-<tool name="工具名"><arg name="参数名">参数值</arg></tool>"""
+FORMAT_LINE = """需要调用工具时，只输出一个 JSON 代码块，不要输出别的文字：
+```tool
+{"name": "工具名", "arguments": {"参数名": "参数值"}}
+```"""
 
 
 def build_system(n):
@@ -65,12 +68,29 @@ def chat(messages, **params):
         raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
     data = resp.json()
     return (data["choices"][0]["message"].get("content") or "",
-            data["usage"]["prompt_tokens"])
+            data["usage"]["prompt_tokens"],
+            data["choices"][0].get("finish_reason"))
+
+
+BLOCK_RE = re.compile(r"```(?:tool|json)?\s*(\{.*?\})\s*```", re.S)
+
+
+def blocks(content):
+    """把回复里的 JSON 块全部抠出来，按出现顺序。"""
+    out = []
+    for raw in BLOCK_RE.findall(content):
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if "name" in obj:
+            out.append(obj)
+    return out
 
 
 def chosen(content):
-    names = re.findall(r'<tool\s+name="([\w-]+)"', content)
-    return names[0] if names else None
+    b = blocks(content)
+    return b[0]["name"] if b else None
 
 
 def exp_tool_count(runs=3):
@@ -81,9 +101,9 @@ def exp_tool_count(runs=3):
         for task, expect in TASKS:
             hit, tokens = 0, 0
             for _ in range(runs):
-                content, pt = chat([{"role": "system", "content": system},
-                                    {"role": "user", "content": task}],
-                                   max_tokens=400, temperature=0.2)
+                content, pt, _ = chat([{"role": "system", "content": system},
+                                       {"role": "user", "content": task}],
+                                      max_tokens=400, temperature=0.2)
                 tokens = pt
                 hit += chosen(content) == expect
             rows.append({"工具数": n, "任务": task, "选对": f"{hit}/{runs}",
@@ -97,29 +117,36 @@ def exp_parallel():
     print("\n─── 一次要多个结果：约定怎么写，模型就怎么做 ───")
     task = "同时做两件事：算 12*34，再算 56*78。两个块都要输出。"
 
+    docs = "- calc(expr)：计算算术表达式"
     strict = f"""你是一个会使用工具的助手。可用工具：
 
-- calc(expr)：计算算术表达式
+{docs}
 
-{FORMAT_LINE}"""
+需要调用工具时，只输出一个 JSON 代码块，不要输出别的文字：
+```tool
+{{"name": "工具名", "arguments": {{"参数名": "参数值"}}}}
+```"""
 
-    multi = """你是一个会使用工具的助手。可用工具：
+    multi = f"""你是一个会使用工具的助手。可用工具：
 
-- calc(expr)：计算算术表达式
+{docs}
 
-需要调用工具时输出工具块，可以一次输出多个，每个块单独占一行：
-<tool name="工具名"><arg name="参数名">参数值</arg></tool>"""
+需要调用工具时输出 JSON 代码块，可以一次输出多个，每块之间空一行：
+```tool
+{{"name": "工具名", "arguments": {{"参数名": "参数值"}}}}
+```"""
 
-    for label, system in [("只允许一个块", strict), ("允许多个块", multi)]:
-        content, _ = chat([{"role": "system", "content": system},
-                           {"role": "user", "content": task}],
-                          max_tokens=1200, temperature=0.2)
-        calls = re.findall(r'<tool\s+name="([\w-]+)"\s*>(.*?)</tool>', content, re.S)
-        print(f"  {label}: 解析出 {len(calls)} 个块 {[c[0] for c in calls]}")
-        print(f"    原文: {content[:140]!r}")
-        for name, inner in calls:
-            args = dict(re.findall(r'<arg\s+name="([\w-]+)"\s*>(.*?)</arg>', inner, re.S))
-            print(f"      按顺序执行 {name}({args})")
+    for label, system, times in [("只允许一个块", strict, 3), ("允许多个块", multi, 1)]:
+        for i in range(times):
+            content, _, finish = chat([{"role": "system", "content": system},
+                                       {"role": "user", "content": task}],
+                                      max_tokens=1200, temperature=0.2)
+            got = blocks(content)
+            print(f"  {label} 第{i+1}次: finish={finish} 解析出 {len(got)} 个块 "
+                  f"{[g['name'] for g in got]}")
+            print(f"    原文: {content[:150]!r}")
+            for g in got:
+                print(f"      按顺序执行 {g['name']}({g['arguments']})")
 
 
 def exp_param_semantics():
@@ -129,21 +156,28 @@ def exp_param_semantics():
 
 - search_text(keyword, path, limit)：在 path 下搜关键字，limit 是最多返回几条
 
-需要调用工具时，只输出一个工具块：
-<tool name="工具名"><arg name="参数名">参数值</arg></tool>"""
+需要调用工具时，只输出一个 JSON 代码块：
+```tool
+{"name": "工具名", "arguments": {"参数名": "参数值"}}
+```"""
     for task in ["在 notes.txt 里搜“预算”，最多返回 2 条",
                  "在 notes.txt 里搜“剩余”，返回全部命中"]:
         for _ in range(2):
-            content, _ = chat([{"role": "system", "content": system},
-                               {"role": "user", "content": task}],
-                              max_tokens=400, temperature=0.2)
-            print(f"  {task} -> {content.strip()[:110]!r}")
+            content, _, _ = chat([{"role": "system", "content": system},
+                                  {"role": "user", "content": task}],
+                                 max_tokens=400, temperature=0.2)
+            got = blocks(content)
+            args = got[0]["arguments"] if got else None
+            print(f"  {task} -> {args}")
 
 
 if __name__ == "__main__":
     import sys
     if "--param" in sys.argv:
         exp_param_semantics()
+        raise SystemExit
+    if "--parallel" in sys.argv:
+        exp_parallel()
         raise SystemExit
     rows = exp_tool_count()
     with open("tools_count.json", "w", encoding="utf-8") as f:

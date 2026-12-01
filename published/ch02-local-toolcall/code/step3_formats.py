@@ -1,6 +1,8 @@
 """
 三种文本协议的完整循环：解析、执行、回灌、判定结束，然后跑同一批任务比成功率。
 
+主线是 JSON 代码块，另外两种格式作为对照。
+
 跑法：  python step3_formats.py            # 全量：3 格式 x 6 任务 x 3 次
         python step3_formats.py --quick    # 只跑一次，用于快速看效果
 """
@@ -38,6 +40,17 @@ TOOL_DOC = ("- calc(expr)：计算算术表达式，例如 1234*5678\n"
 
 
 # ── 三种格式：只是 system prompt 和解析函数不同 ──────────
+def parse_json(text):
+    m = re.search(r"```(?:tool|json)?\s*(\{.*?\})\s*```", text, re.S)
+    if not m:
+        return []
+    try:
+        obj = json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return []
+    return [{"name": obj.get("name"), "arguments": obj.get("arguments") or {}}]
+
+
 def parse_xml(text):
     m = re.search(r'<tool\s+name="([\w-]+)"\s*>(.*?)</tool>', text, re.S)
     if not m:
@@ -45,17 +58,6 @@ def parse_xml(text):
     args = {k: v.strip() for k, v in
             re.findall(r'<arg\s+name="([\w-]+)"\s*>(.*?)</arg>', m.group(2), re.S)}
     return [{"name": m.group(1), "arguments": args}]
-
-
-def parse_fence(text):
-    m = re.search(r"```tool\s*(.*?)```", text, re.S)
-    if not m:
-        return []
-    try:
-        call = json.loads(m.group(1))
-    except json.JSONDecodeError:
-        return []
-    return [{"name": call["name"], "arguments": call.get("arguments") or {}}]
 
 
 def parse_react(text):
@@ -69,20 +71,7 @@ def parse_react(text):
 
 
 FORMATS = {
-    "xml": {
-        "system": f"""你是一个会使用工具的助手。可用工具：
-
-{TOOL_DOC}
-
-需要调用工具时，只输出一个工具块，不要输出别的文字：
-<tool name="工具名"><arg name="参数名">参数值</arg></tool>
-
-工具结果会以 <result>...</result> 返回。任务完成后输出 <final>最终答案</final>。""",
-        "parse": parse_xml,
-        "result": "<result>{}</result>",
-        "fake": r"<result>",
-    },
-    "fence": {
+    "json": {
         "system": f"""你是一个会使用工具的助手。可用工具：
 
 {TOOL_DOC}
@@ -96,9 +85,22 @@ FORMATS = {
 ```final
 最终答案
 ```""",
-        "parse": parse_fence,
+        "parse": parse_json,
         "result": "工具结果：{}",
         "fake": r"工具结果：",
+    },
+    "xml": {
+        "system": f"""你是一个会使用工具的助手。可用工具：
+
+{TOOL_DOC}
+
+需要调用工具时，只输出一个工具块，不要输出别的文字：
+<tool name="工具名"><arg name="参数名">参数值</arg></tool>
+
+工具结果会以 <result>...</result> 返回。任务完成后输出 <final>最终答案</final>。""",
+        "parse": parse_xml,
+        "result": "<result>{}</result>",
+        "fake": r"<result>",
     },
     "react": {
         "system": f"""你是一个会使用工具的助手。可用工具：
@@ -193,10 +195,8 @@ if __name__ == "__main__":
         sub = [r for r in rows if r["格式"] == fmt_name]
         parse_ok = sum(r["首轮可解析"] == "✅" for r in sub)
         done = sum(r["任务成功"] == "✅" for r in sub)
-        fake = sum(bool(r["自造观察"]) for r in sub)
         print(f"{fmt_name:6s} 首轮可解析 {parse_ok}/{len(sub)}  "
-              f"任务成功 {done}/{len(sub)}  自造观察 {fake}")
+              f"任务成功 {done}/{len(sub)}")
 
-    import json as _json
     with open(f"formats_times{times}.json", "w", encoding="utf-8") as f:
-        _json.dump(rows, f, ensure_ascii=False, indent=1)
+        json.dump(rows, f, ensure_ascii=False, indent=1)

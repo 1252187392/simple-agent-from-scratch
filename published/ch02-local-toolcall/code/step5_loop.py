@@ -4,7 +4,7 @@
 四种情况都跑一遍：
   1. 正常多步任务（看上下文和 token 怎么涨）
   2. max_steps 太小（被自己的上限砍掉）
-  3. max_tokens 太小（半截工具块 / 空内容）
+  3. max_tokens 太小（半截 JSON / 空内容）
   4. 模型只说不做（被当成"任务完成"）
 """
 import json
@@ -12,6 +12,7 @@ import re
 
 import httpx
 from config import BASE_URL, API_KEY, MODEL, EXTRA_HEADERS
+from step1_minimal import calc, read_file
 
 HEADERS = {
     "Authorization": f"Bearer {API_KEY}",
@@ -25,22 +26,39 @@ SYSTEM = """你是一个会使用工具的助手。可用工具：
 - read_file(path)：读文件内容
 - write_note(title, body)：把一条笔记追加到 notes.log
 
-需要调用工具时，只输出一个工具块，不要输出别的文字：
-<tool name="工具名"><arg name="参数名">参数值</arg></tool>
+需要调用工具时，只输出一个 JSON 代码块，不要输出别的文字：
+```tool
+{"name": "工具名", "arguments": {"参数名": "参数值"}}
+```
 
-工具结果会以 <result>...</result> 返回。任务完成后输出 <final>最终答案</final>。
+工具结果会以「工具结果：...」返回。任务完成后输出：
+```final
+最终答案
+```
 """
 
-CALL_RE = re.compile(r'<tool\s+name="([\w-]+)"\s*>(.*?)</tool>', re.S)
-ARG_RE = re.compile(r'<arg\s+name="([\w-]+)"\s*>(.*?)</arg>', re.S)
+TOOL_RE = re.compile(r"```tool\s*(\{.*?\})\s*```", re.S)
+FINAL_RE = re.compile(r"```final\s*(.*?)\s*```", re.S)
 
 
 def parse_call(text):
-    m = CALL_RE.search(text)
+    m = TOOL_RE.search(text)
     if not m:
         return None
-    return {"name": m.group(1),
-            "arguments": {k: v.strip() for k, v in ARG_RE.findall(m.group(2))}}
+    try:
+        obj = json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return None
+    return {"name": obj.get("name"), "arguments": obj.get("arguments") or {}}
+
+
+def write_note(title, body):
+    with open("notes.log", "a", encoding="utf-8") as f:
+        f.write(f"[{title}] {body}\n")
+    return f"已写入 {len(str(body))} 个字符"
+
+
+TOOLS = {"calc": calc, "read_file": read_file, "write_note": write_note}
 
 
 def chat(messages, **params):
@@ -56,18 +74,6 @@ def chat(messages, **params):
         "in": data["usage"]["prompt_tokens"],
         "out": data["usage"]["completion_tokens"],
     }
-
-
-from step1_minimal import calc, read_file
-
-
-def write_note(title, body):
-    with open("notes.log", "a", encoding="utf-8") as f:
-        f.write(f"[{title}] {body}\n")
-    return f"已写入 {len(body)} 个字符"
-
-
-TOOLS = {"calc": calc, "read_file": read_file, "write_note": write_note}
 
 
 def run(task, max_steps=6, max_tokens=800, verbose=True, reasoning=None):
@@ -92,7 +98,8 @@ def run(task, max_steps=6, max_tokens=800, verbose=True, reasoning=None):
 
         call = parse_call(r["content"])
         if call is None:
-            final = re.sub(r"</?final>", "", r["content"]).strip()
+            m = FINAL_RE.search(r["content"])
+            final = m.group(1).strip() if m else r["content"].strip()
             return {"status": "结束", "step": step, "in": total_in, "out": total_out,
                     "final": final, "content": r["content"], "finish": r["finish_reason"]}
 
@@ -100,16 +107,20 @@ def run(task, max_steps=6, max_tokens=800, verbose=True, reasoning=None):
         if fn is None:
             return {"status": "未知工具", "step": step, "in": total_in, "out": total_out,
                     "content": r["content"], "finish": r["finish_reason"]}
-        result = str(fn(**call["arguments"]))
+        try:
+            result = str(fn(**call["arguments"]))
+        except Exception as e:
+            # 工具抛异常也要当结果回灌，否则整个循环就断了
+            result = f"工具执行出错：{e}"
         if verbose:
             print(f"         -> 执行 {call['name']}({call['arguments']}) = {result[:80]!r}")
-        messages.append({"role": "user", "content": f"<result>{result[:2000]}</result>"})
+        messages.append({"role": "user", "content": f"工具结果：{result[:2000]}"})
 
     return {"status": "达到步数上限", "step": max_steps, "in": total_in, "out": total_out,
             "content": "", "finish": None}
 
 
-# 真实输出：ReAct 格式下模型把 Observation 和结论自己编完了（来自第 3 节实验）
+# 真实输出：ReAct 格式下模型把 Observation 和结论自己编完了（来自第 4 节的格式对比）
 FAKE_TRAJECTORY = """Thought: 我需要先读取该文件内容。
 Action: read_file
 Action Input: ~/agent-from-scratch/README.md
@@ -124,7 +135,7 @@ Final Answer: 文件中共有 **4 个三级标题**，分别是：配置、工�
 
 def demo_只说不做():
     """把真实输出喂给"没工具块就结束"的判定，看看会怎样。"""
-    call = parse_call(FAKE_TRAJECTORY)          # XML 解析器找不到块
+    call = parse_call(FAKE_TRAJECTORY)          # JSON 解析器找不到块
     print("  解析结果:", call)
     print("  判定:", "结束" if call is None else "继续")
     print("  结尾有没有 Observation:", bool(re.search(r"(?m)^Observation:", FAKE_TRAJECTORY)))
@@ -137,7 +148,7 @@ if __name__ == "__main__":
     print("─── 1. 正常跑完 ───")
     r = run(task)
     print("  结果:", r["status"], "| 第", r["step"], "轮结束 | 累计 in=%d out=%d" % (r["in"], r["out"]))
-    print("  答案:", r.get("final", "")[:80])
+    print("  答案:", r.get("final", "").replace("\n", " ")[:80])
 
     print("\n─── 2. 把 max_steps 设成 2 ───")
     r = run(task, max_steps=2)

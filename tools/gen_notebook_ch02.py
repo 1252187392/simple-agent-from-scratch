@@ -144,10 +144,10 @@ rows = []
 for shot in [0, 2]:
     for _ in range(3):
         content, finish = s4.chat(
-            [{"role": "system", "content": s4.build_system(s4.XML_FMT, shot, "xml")},
+            [{"role": "system", "content": s4.build_system(s4.JSON_FMT, shot, "json")},
              {"role": "user", "content": s4.TASK}],
             max_tokens=700, temperature=0.2)
-        r = s4.check(content)
+        r = s4.check(content, "json")
         rows.append({"示例数": shot, "finish": finish,
                      "可解析": r["可解析"], "参数完整": r["参数完整"],
                      "无多余正文": r["无多余正文"]})
@@ -224,9 +224,9 @@ s6 = importlib.reload(s6)
 rows = []
 for n in [2, 8, 16]:
     system = s6.build_system(n)
-    content, pt = s6.chat([{"role": "system", "content": system},
-                           {"role": "user", "content": "把字符串 hello 转成 base64"}],
-                          max_tokens=400, temperature=0.2)
+    content, pt, _ = s6.chat([{"role": "system", "content": system},
+                             {"role": "user", "content": "把字符串 hello 转成 base64"}],
+                            max_tokens=400, temperature=0.2)
     rows.append({"工具数": n, "选中": s6.chosen(content),
                  "prompt_tokens": pt})
 pd.DataFrame(rows)
