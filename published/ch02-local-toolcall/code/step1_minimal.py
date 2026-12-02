@@ -1,11 +1,11 @@
 """
 最简版：不传 tools 参数，用 JSON Schema 描述工具，用 JSON 代码块调用。
 
+演示两个工具：read_file 和 write_file。
+
 跑法：  python step1_minimal.py
 """
-import ast
 import json
-import operator
 import re
 
 import httpx
@@ -27,32 +27,20 @@ def chat(messages, **params):
 
 
 # ── 工具本身：普通的 Python 函数 ──────────────────────────
-_OPS = {ast.Add: operator.add, ast.Sub: operator.sub,
-        ast.Mult: operator.mul, ast.Div: operator.truediv}
-
-
-def _eval(node):
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-        return node.value
-    if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
-        return _OPS[type(node.op)](_eval(node.left), _eval(node.right))
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-        return -_eval(node.operand)
-    raise ValueError("表达式里只允许数字和 + - * /")
-
-
-def calc(expr):
-    """算一个算术表达式。用 ast 走一遍，避免 eval 执行任意代码。"""
-    return _eval(ast.parse(expr, mode="eval").body)
-
-
 def read_file(path, limit=2000):
-    """读文件前 limit 个字符。"""
+    """读文件全文，最多返回 limit 个字符。"""
     with open(path, encoding="utf-8") as f:
         return f.read()[:int(limit)]
 
 
-TOOLS = {"calc": calc, "read_file": read_file}
+def write_file(path, content):
+    """写文件，返回写了多少字符。"""
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    return f"已写入 {len(content)} 个字符到 {path}"
+
+
+TOOLS = {"read_file": read_file, "write_file": write_file}
 
 
 # ── 工具声明：和原生 tools 参数一模一样的 JSON Schema ──────
@@ -60,17 +48,17 @@ TOOLS_SCHEMA = [
     {
         "type": "function",
         "function": {
-            "name": "calc",
-            "description": ("计算一个算术表达式，支持 + - * / 和括号。"
-                            "需要精确计算时用它，不要自己心算。"
-                            "不要用它做字符串、比较或赋值。"),
+            "name": "read_file",
+            "description": ("读取文本文件的全部内容。需要知道文件里写了什么时用它，"
+                            "不要猜文件内容。文件不存在会返回错误，换路径再试。"),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "expr": {"type": "string",
-                             "description": "要计算的表达式，例如 1234*5678"}
+                    "path": {"type": "string", "description": "文件路径，相对当前目录"},
+                    "limit": {"type": "integer",
+                              "description": "最多读多少字符，默认 2000"},
                 },
-                "required": ["expr"],
+                "required": ["path"],
                 "additionalProperties": False,
             },
         },
@@ -78,16 +66,16 @@ TOOLS_SCHEMA = [
     {
         "type": "function",
         "function": {
-            "name": "read_file",
-            "description": ("读取文本文件的全部内容（最多返回 2000 字符）。"
-                            "需要看文件里写了什么时用它，不要猜文件内容。"),
+            "name": "write_file",
+            "description": ("把文本写入文件，文件已存在会覆盖。"
+                            "需要保存结果、生成新文件时用它。"),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "文件路径，相对当前目录"},
-                    "limit": {"type": "integer", "description": "最多读多少字符，默认 2000"},
+                    "path": {"type": "string", "description": "目标文件路径，相对当前目录"},
+                    "content": {"type": "string", "description": "要写入的完整内容"},
                 },
-                "required": ["path"],
+                "required": ["path", "content"],
                 "additionalProperties": False,
             },
         },
@@ -166,7 +154,7 @@ def run(task, max_steps=6, verbose=True):
 
 if __name__ == "__main__":
     tasks = [
-        "读 notes.txt 里的预算，把它乘以 8，告诉我结果",
+        "读 notes.txt，把第一行写进 first.txt",
         "读 README.md 的第一行，告诉我写了什么",      # 这个文件不存在
     ]
     for task in tasks:

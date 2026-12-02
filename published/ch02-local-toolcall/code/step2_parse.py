@@ -1,28 +1,29 @@
 """
 解析层：同一个模型输出，naive 解析器和宽松解析器的区别。
 
-这一节全部跑在本地，不调 API —— 样本是从真实调用里抄下来的（下面会标注来源），
-所以你可以反复重跑，结果不变。
+这一节全部跑在本地，不调 API。样本里哪些是真实输出、哪些是手工构造，注释里标了。
+
+跑法：  python step2_parse.py
 """
 import json
 import re
 
-# ── 真实样本：都是从 deepseek-v4.1-flash 上抄下来的原文 ──────────
+# ── 样本：工具都是 read_file / write_file ───────────────────────
 SAMPLES = {
-    # 约定就是 ```tool + JSON，这是正常输出
-    "标准块": '```tool\n{"name": "calc", "arguments": {"expr": "1234*5678"}}\n```',
-    # 手工构造：围栏名字写错的样子（真实调用里见过 <tool_call> 套 JSON，形状不同）
-    "围栏写成 json": '```json\n{"name": "calc", "arguments": {"expr": "12*34"}}\n```',
+    # 真实：约定就是 ```tool + JSON，这是正常输出
+    "标准块": '```tool\n{"name": "read_file", "arguments": {"path": "notes.txt"}}\n```',
+    # 手工构造：围栏名字写错的样子
+    "围栏写成 json": '```json\n{"name": "read_file", "arguments": {"path": "notes.txt"}}\n```',
     # 手工构造：没写围栏，直接一个对象
-    "裸对象": '{"name": "calc", "arguments": {"expr": "12*34"}}',
-    # 关掉思考 + max_tokens 太小，JSON 被截成半截
-    "被截断": '```tool\n{"name": "write_note", "arguments": {"title": "静夜思", "body": "床前明月光，疑是地上霜。举头望',
+    "裸对象": '{"name": "read_file", "arguments": {"path": "notes.txt"}}',
+    # 手工构造：照真实截断的形状（关思考 + max_tokens 太小，长参数写到一半）
+    "被截断": '```tool\n{"name": "write_file", "arguments": {"path": "poem.txt", "content": "床前明月光，疑是地上霜。举头望',
     # 手工构造，用来测修复逻辑
-    "单引号 + 尾逗号": "```tool\n{'name': 'calc', 'arguments': {'expr': '12*34',},}\n```",
+    "单引号 + 尾逗号": "```tool\n{'name': 'read_file', 'arguments': {'path': 'notes.txt',},}\n```",
     # 真实：参数实验里模型给的 limit 就是整数
-    "数字参数": '```tool\n{"name": "search", "arguments": {"keyword": "预算", "limit": 2}}\n```',
-    # 正文里说"我要调用"，但没有工具块
-    "只说不做": "我会调用 calc 计算 1234*5678，然后告诉你结果。",
+    "数字参数": '```tool\n{"name": "read_file", "arguments": {"path": "notes.txt", "limit": 20}}\n```',
+    # 真实：正文里说"我要调用"，但没有工具块
+    "只说不做": "我会调用 read_file 读取 notes.txt，然后告诉你写了什么。",
 }
 
 
@@ -44,7 +45,7 @@ def _fix_json(s):
 
 
 def tolerant_parse(text):
-    """三层兜底，全部失败才返回 None。"""
+    """四层兜底，全部失败才返回 None。"""
     # 先定位对象起点：围栏可有可无，名字随便叫
     m = re.search(r"```(?:tool|json)?\s*\{", text)
     start = m.end() - 1 if m else (text.find("{") if "{" in text else -1)
@@ -81,8 +82,8 @@ def tolerant_parse(text):
 
 
 # ── 类型对比：同一个 limit，JSON 和 XML 拿到的类型不一样 ─────
-JSON_LIMIT = '```tool\n{"name": "search", "arguments": {"limit": 2}}\n```'
-XML_LIMIT = '<tool name="search"><arg name="limit">2</arg></tool>'
+JSON_LIMIT = '```tool\n{"name": "read_file", "arguments": {"limit": 20}}\n```'
+XML_LIMIT = '<tool name="read_file"><arg name="limit">20</arg></tool>'
 
 
 def xml_parse(text):

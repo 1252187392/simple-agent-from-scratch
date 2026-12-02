@@ -44,7 +44,7 @@ print("key      :", "已加载" if config.API_KEY else "缺失")
 md("""
 ## 二、最简版
 
-`run()` 就是六段代码拼起来的循环。下面是它跑一个"读文件再算"任务的全过程。
+`run()` 就是六段代码拼起来的循环。下面让它读一行、再写一行，两个工具都用上。
 """)
 
 code("""
@@ -52,8 +52,8 @@ import importlib
 import step1_minimal as s1
 
 s1 = importlib.reload(s1)
-print("任务：读 notes.txt 里的预算，把它乘以 8，告诉我结果")
-answer = s1.run("读 notes.txt 里的预算，把它乘以 8，告诉我结果")
+print("任务：读 notes.txt，把第一行写进 first.txt")
+answer = s1.run("读 notes.txt，把第一行写进 first.txt")
 print("\\n最终答案：", answer)
 """)
 
@@ -89,7 +89,7 @@ pd.DataFrame(rows)
 """)
 
 md("""
-被截断那条：宽松解析器只捞回了 `title`，`body` 丢了。解析成功不等于参数完整。
+被截断那条：宽松解析器捞回了工具名和 `path`，`content` 是半句诗。解析成功不等于参数完整。
 """)
 
 code("""
@@ -109,7 +109,7 @@ import importlib
 import step3_formats as s3
 
 s3 = importlib.reload(s3)
-task = "读 notes.txt 里的预算，把它乘以 8"
+task = "把 notes.txt 的第一行原样写入 first.txt"
 for fmt in s3.FORMATS:
     r = s3.run_task(fmt, task)
     print(f"{fmt:6s} 首轮可解析={r['first_parse_ok']} 轮数={r['steps']} "
@@ -182,7 +182,7 @@ import importlib
 import step5_loop as s5
 
 s5 = importlib.reload(s5)
-r = s5.run("读 notes.txt 里的预算，把预算乘以 8，再用 calc 验证一次结果是否等于 1024",
+r = s5.run("读 notes.txt 里的预算，把这一行写进 budget.txt，然后读回来确认写进去了",
            verbose=False)
 print("状态:", r["status"], "| 轮数:", r["step"], "| 累计 in/out:", r["in"], r["out"])
 print("答案:", r.get("final", "")[:80])
@@ -193,10 +193,10 @@ md("""
 """)
 
 code("""
-r = s5.run("读 notes.txt 里的预算，把预算乘以 8", max_steps=2, verbose=False)
+r = s5.run("读 notes.txt 里的预算，把这一行写进 budget.txt，然后读回来确认", max_steps=2, verbose=False)
 print("max_steps=2 ->", r["status"], "| 累计 in:", r["in"])
 
-poem = ("调用 write_note 存一条笔记，标题是诗，正文是："
+poem = ("调用 write_file 把这首诗存进 long.txt，正文必须是这四句原样重复二十遍："
         "床前明月光，疑是地上霜。举头望明月，低头思故乡。")
 rows = []
 for mt in [25, 60, 120]:
@@ -225,7 +225,7 @@ rows = []
 for n in [2, 8, 16]:
     system = s6.build_system(n)
     content, pt, _ = s6.chat([{"role": "system", "content": system},
-                             {"role": "user", "content": "把字符串 hello 转成 base64"}],
+                             {"role": "user", "content": "把字符串 hello 写进 hello.txt"}],
                             max_tokens=400, temperature=0.2)
     rows.append({"工具数": n, "选中": s6.chosen(content),
                  "prompt_tokens": pt})

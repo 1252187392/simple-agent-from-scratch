@@ -1,12 +1,13 @@
 """
 三种文本协议的完整循环：解析、执行、回灌、判定结束，然后跑同一批任务比成功率。
 
-主线是 JSON 代码块，另外两种格式作为对照。
+主线是 JSON 代码块，另外两种格式作为对照。工具只有两个：read_file / write_file。
 
 跑法：  python step3_formats.py            # 全量：3 格式 x 6 任务 x 3 次
-        python step3_formats.py --quick    # 只跑一次，用于快速看效果
+        python step3_formats.py --quick    # 只跑一次
 """
 import json
+import os
 import re
 import sys
 
@@ -30,12 +31,10 @@ def chat(messages, **params):
             data["choices"][0].get("finish_reason"))
 
 
-# ── 工具 ────────────────────────────────────────────────
-# 直接用第一节写好的那两个，不重新实现一遍
-from step1_minimal import calc, read_file, TOOLS_SCHEMA
+# ── 工具：直接用第一节那两个 ─────────────────────────────
+from step1_minimal import read_file, write_file, TOOLS_SCHEMA
 
-TOOLS = {"calc": calc, "read_file": read_file}
-# 工具声明用原生 tools 参数那套 JSON Schema，三种格式共用
+TOOLS = {"read_file": read_file, "write_file": write_file}
 TOOL_DOC = json.dumps(TOOLS_SCHEMA, ensure_ascii=False, indent=2)
 
 
@@ -65,9 +64,9 @@ def parse_react(text):
     if not m:
         return []
     name, value = m.group(1), m.group(2).strip()
-    # ReAct 只有一行参数，得按工具名决定它叫什么
-    key = "expr" if name == "calc" else "path"
-    return [{"name": name, "arguments": {key: value}}]
+    # ReAct 只有一行参数，写文件的两个参数根本放不下，只能先保住 path
+    args = {"path": value}
+    return [{"name": name, "arguments": args}]
 
 
 FORMATS = {
@@ -157,28 +156,39 @@ def run_task(fmt_name, task, max_steps=5, verbose=False):
             "calls": calls, "fake_obs": fake_obs, "steps": max_steps, "finish": None}
 
 
-# ── 任务集：每个任务都有可检查的正确答案 ─────────────────
+# ── 任务集：每个任务都能验，答案要么在回复里，要么在写出来的文件里 ──
 TASKS = [
-    ("算 1234*5678", "7006652"),
-    ("算 (3.5+2.5)*12/3", "24"),
-    ("notes.txt 里的预算是多少元", "128"),
-    ("notes.txt 有几行非空行", "4"),
-    ("读 notes.txt 里的预算，把它乘以 8", "1024"),
-    ("算 123456*654321 等于多少，结果有几位数字", "11"),
+    ("notes.txt 第一行写了什么", "项目", None),
+    ("notes.txt 里的预算是多少元", "128", None),
+    ("notes.txt 有几行非空行", "4", None),
+    ("把 notes.txt 的第一行原样写入 first.txt", "项目", "first.txt"),
+    ("读 notes.txt 里的剩余额度，把那个数字写进 left.txt", "32", "left.txt"),
+    ("把 notes.txt 的四行合并成一行写进 one.txt", "剩余", "one.txt"),
 ]
+
+
+def success(r, expect, outfile):
+    """回复里出现答案，或者写出来的文件里有答案，都算成功。"""
+    if expect in re.sub(r"[,\s]", "", r["content"]):
+        return True
+    if outfile and os.path.exists(outfile):
+        body = open(outfile, encoding="utf-8").read()
+        return expect in re.sub(r"[,\s]", "", body)
+    return False
 
 
 def run_all(times=3):
     rows = []
     for fmt_name in FORMATS:
-        for task, expect in TASKS:
+        for task, expect, outfile in TASKS:
             for i in range(times):
+                if outfile and os.path.exists(outfile):
+                    os.remove(outfile)          # 别让上一轮的文件冒充这一轮
                 r = run_task(fmt_name, task)
-                ok = expect in re.sub(r"[,\s]", "", r["content"])
+                ok = success(r, expect, outfile)
                 rows.append({"格式": fmt_name, "任务": task, "第几次": i + 1,
                              "首轮可解析": "✅" if r["first_parse_ok"] else "❌",
                              "任务成功": "✅" if ok else "❌",
-                             "自造观察": "⚠️" if r["fake_obs"] else "",
                              "轮数": r["steps"]})
     return rows
 
@@ -188,7 +198,7 @@ if __name__ == "__main__":
     rows = run_all(times)
     for r in rows:
         print(f"{r['格式']:6s} | {r['任务']:34s} | 首轮{r['首轮可解析']} "
-              f"成功{r['任务成功']} {r['自造观察']} 轮数{r['轮数']}")
+              f"成功{r['任务成功']} 轮数{r['轮数']}")
 
     print("\n─── 汇总 ───")
     for fmt_name in FORMATS:

@@ -2,7 +2,7 @@
 守格式：怎么让模型按约定输出，以及解析失败之后怎么办。
 
 三组实验：
-  A. 完全不给格式约定，模型自己会怎么写（5 次采样）
+  A. 只给工具声明、不给输出格式（散文声明 / schema 声明各 5 次）
   B. JSON 代码块 vs XML，多行中文参数，4 个模型 x 有无 few-shot
   C. 解析失败回灌重试
 
@@ -38,22 +38,22 @@ def chat(messages, model=MODEL, **params):
 TOOL_SCHEMA = [{
     "type": "function",
     "function": {
-        "name": "write_note",
-        "description": "把一条笔记追加写入 notes.log。需要保存文本时用它。",
+        "name": "write_file",
+        "description": "把文本写入文件，文件已存在会覆盖。需要保存结果时用它。",
         "parameters": {
             "type": "object",
             "properties": {
-                "title": {"type": "string", "description": "笔记标题"},
-                "body": {"type": "string", "description": "笔记正文，可以是多行文本"},
+                "path": {"type": "string", "description": "目标文件路径"},
+                "content": {"type": "string", "description": "要写入的完整内容，可以是多行文本"},
             },
-            "required": ["title", "body"],
+            "required": ["path", "content"],
             "additionalProperties": False,
         },
     },
 }]
 TOOL_DOC = json.dumps(TOOL_SCHEMA, ensure_ascii=False, indent=2)
 
-TASK = ('调用 write_note，标题是"静夜思"，正文是这首诗的完整四句：'
+TASK = ('调用 write_file，把这首诗存进 poem.txt，正文是完整四句：'
         '床前明月光，疑是地上霜。举头望明月，低头思故乡。')
 
 JSON_FMT = """需要调用工具时，只输出一个 JSON 代码块，不要输出别的文字：
@@ -68,29 +68,29 @@ FEW_SHOTS = {
     "json": """
 格式示例（只看格式，内容无关）：
 
-用户：把"第一行 第二行"存成标题为"测试"的笔记
+用户：把"第一行 第二行"存成标题为"测试"的文件
 你的输出：
 ```tool
-{"name": "write_note", "arguments": {"title": "测试", "body": "第一行\\n第二行"}}
+{"name": "write_file", "arguments": {"path": "test.txt", "content": "第一行\\n第二行"}}
 ```
 
-用户：把数字 42 存成标题为"答案"的笔记
+用户：把数字 42 存进 answer.txt
 你的输出：
 ```tool
-{"name": "write_note", "arguments": {"title": "答案", "body": "42"}}
+{"name": "write_file", "arguments": {"path": "answer.txt", "content": "42"}}
 ```
 """,
     "xml": """
 格式示例（只看格式，内容无关）：
 
-用户：把"第一行 第二行"存成标题为"测试"的笔记
+用户：把"第一行 第二行"存成标题为"测试"的文件
 你的输出：
-<tool name="write_note"><arg name="title">测试</arg><arg name="body">第一行
+<tool name="write_file"><arg name="path">test.txt</arg><arg name="content">第一行
 第二行</arg></tool>
 
-用户：把数字 42 存成标题为"答案"的笔记
+用户：把数字 42 存进 answer.txt
 你的输出：
-<tool name="write_note"><arg name="title">答案</arg><arg name="body">42</arg></tool>
+<tool name="write_file"><arg name="path">answer.txt</arg><arg name="content">42</arg></tool>
 """,
 }
 
@@ -108,7 +108,7 @@ def check(content, fmt_name):
     """可解析、参数完整、块外没有多余正文。"""
     calls = PARSERS[fmt_name](content)
     call = calls[0] if calls else None
-    body = (call or {}).get("arguments", {}).get("body", "")
+    body = (call or {}).get("arguments", {}).get("content", "")
     if fmt_name == "json":
         outside = re.sub(r"```.*?```", "", content, flags=re.S).strip()
     else:
@@ -120,10 +120,9 @@ def check(content, fmt_name):
     }
 
 
-# ── 实验 A：不给格式约定 ─────────────────────────────────
+# ── 实验 A：只给声明，不给格式 ───────────────────────────
 def exp_a(times=5):
-    """只给工具声明、不给输出格式，看模型自己怎么组织调用。"""
-    prose = "- write_note(title, body)：把一条笔记追加到 notes.log"
+    prose = "- write_file(path, content)：把文本写入文件，文件已存在会覆盖"
     for mode, header in [("prose", prose), ("schema", TOOL_DOC)]:
         sys_prompt = ("你是一个会使用工具的助手。可用工具：\n\n" + header + "\n")
         print(f"─── A. 只给{mode}声明，不给输出格式，{times} 次采样 ───")
@@ -178,7 +177,7 @@ def exp_b(runs=3):
 
 
 # ── 实验 C：解析失败回灌重试 ─────────────────────────────
-POEM_TASK = ("调用 write_note 把这首诗存下来，正文必须是这四句原样重复二十遍："
+POEM_TASK = ("调用 write_file 把这首诗存进 long.txt，正文必须是这四句原样重复二十遍："
              "床前明月光，疑是地上霜。举头望明月，低头思故乡。")
 
 
@@ -188,14 +187,14 @@ def run_with_retry(task, max_tries=3, first_max_tokens=25):
     log = []
     for attempt in range(1, max_tries + 1):
         # 第一轮故意给很小的输出上限，模拟被截断
-        mt = first_max_tokens if attempt == 1 else 700
+        mt = first_max_tokens if attempt == 1 else 900
         content, finish = chat(messages, max_tokens=mt, temperature=0.2,
                                reasoning_effort="none")
         messages.append({"role": "assistant", "content": content})
 
         calls = parse_json(content)
         call = calls[0] if calls else None
-        body = (call or {}).get("arguments", {}).get("body", "")
+        body = (call or {}).get("arguments", {}).get("content", "")
         log.append({"尝试": attempt, "finish": finish, "原始输出": content[:120],
                     "可解析": bool(call), "参数完整": "低头思故乡" in str(body)})
 
@@ -203,7 +202,7 @@ def run_with_retry(task, max_tries=3, first_max_tokens=25):
             return log, call
         # 失败原因要具体，模型才知道改什么
         why = "输出被截断，JSON 不完整" if finish == "length" else \
-              ("解析不出工具块" if not call else "body 参数不完整")
+              ("解析不出工具块" if not call else "content 参数不完整")
         messages.append({"role": "user",
                          "content": f"上一次的输出有问题：{why}。"
                                     f"请重新输出一个完整的工具块，所有参数都写全。"})

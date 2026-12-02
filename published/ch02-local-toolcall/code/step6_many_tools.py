@@ -20,15 +20,15 @@ HEADERS = {
 
 # 工具目录：名字 -> (说明, {参数: 类型})
 CATALOG = {
-    "base64_encode": ("把文本编码成 base64", {"text": "string"}),
-    "count_words": ("统计一个文件的字符数和行数", {"path": "string"}),
+    "write_file": ("把文本写入文件，文件已存在会覆盖", {"path": "string", "content": "string"}),
+    "read_file": ("读取文件的全部内容", {"path": "string", "limit": "integer"}),
     "calc": ("计算一个算术表达式", {"expr": "string"}),
-    "read_file": ("读取文件的全部内容", {"path": "string"}),
     "list_dir": ("列出目录下的文件", {"path": "string"}),
     "search_text": ("在文件里搜关键字，返回命中的行",
                     {"keyword": "string", "path": "string", "limit": "integer"}),
     "get_time": ("获取当前时间和日期", {}),
     "hash_text": ("对文本计算哈希值", {"text": "string", "algo": "string"}),
+    "base64_encode": ("把文本编码成 base64", {"text": "string"}),
     "base64_decode": ("把 base64 字符串解码回文本", {"text": "string"}),
     "json_format": ("格式化一段 JSON 文本", {"text": "string"}),
     "random_num": ("生成一个随机整数", {"n": "integer"}),
@@ -40,10 +40,10 @@ CATALOG = {
 }
 
 # 两个目标任务排在最前，否则"2 个工具"那一档根本没有答案可选
-ORDER = ["base64_encode", "count_words"] + [k for k in CATALOG
-                                            if k not in ("base64_encode", "count_words")]
-TASKS = [("把字符串 hello 转成 base64", "base64_encode"),
-         ("统计 notes.txt 有多少个字符", "count_words")]
+ORDER = ["write_file", "read_file"] + [k for k in CATALOG
+                                       if k not in ("write_file", "read_file")]
+TASKS = [("把字符串 hello 写进 hello.txt", "write_file"),
+         ("把 hello.txt 的内容读出来", "read_file")]
 
 FORMAT_LINE = """需要调用工具时，只输出一个 JSON 代码块，不要输出别的文字：
 ```tool
@@ -133,27 +133,26 @@ def exp_tool_count(runs=3):
                 hit += chosen(content) == expect
             rows.append({"工具数": n, "任务": task, "选对": f"{hit}/{runs}",
                          "prompt_tokens": tokens})
-            print(f"  {n:2d} 个工具 | {task:24s} 目标 {expect:14s} 选对 {hit}/{runs}  "
+            print(f"  {n:2d} 个工具 | {task:24s} 目标 {expect:11s} 选对 {hit}/{runs}  "
                   f"prompt_tokens={tokens}")
     return rows
 
 
 def exp_parallel():
     print("\n─── 一次要多个结果：约定怎么写，模型就怎么做 ───")
-    task = "同时做两件事：算 12*34，再算 56*78。两个块都要输出。"
+    task = "同时做两件事：把 a 写进 1.txt，把 b 写进 2.txt。两个块都要输出。"
 
-    strict = f"""你是一个会使用工具的助手。可用工具用 JSON Schema 描述：
+    docs = "可用工具用 JSON Schema 描述：\n\n" + json.dumps(
+        [schema_of("write_file")], ensure_ascii=False, indent=2)
 
-{json.dumps([schema_of("calc")], ensure_ascii=False, indent=2)}
+    strict = f"""你是一个会使用工具的助手。{docs}
 
 需要调用工具时，只输出一个 JSON 代码块，不要输出别的文字：
 ```tool
 {{"name": "工具名", "arguments": {{"参数名": "参数值"}}}}
 ```"""
 
-    multi = f"""你是一个会使用工具的助手。可用工具用 JSON Schema 描述：
-
-{json.dumps([schema_of("calc")], ensure_ascii=False, indent=2)}
+    multi = f"""你是一个会使用工具的助手。{docs}
 
 需要调用工具时输出 JSON 代码块，可以一次输出多个，每块之间空一行：
 ```tool
@@ -198,7 +197,7 @@ def exp_param_semantics():
 def exp_schema(runs=3):
     """同一批工具，散文说明 vs JSON Schema。"""
     print("\n─── 工具声明：散文说明 vs JSON Schema（8 个工具）───")
-    task = "在 notes.txt 里搜“预算”，最多返回 2 条"
+    task = "读 notes.txt，最多读前 20 个字符"
     for mode, label in [("prose", "散文"), ("schema", "紧凑schema"),
                         ("schema_pretty", "缩进schema")]:
         system = build_system(8, mode)
@@ -209,7 +208,7 @@ def exp_schema(runs=3):
                                   max_tokens=400, temperature=0.2)
             got = blocks(content)
             args = got[0]["arguments"] if got else {}
-            hit_name += (got and got[0]["name"] == "search_text")
+            hit_name += bool(got) and got[0]["name"] == "read_file"
             hit_type += isinstance(args.get("limit"), int)
         print(f"  {label:6s} 选对工具 {hit_name}/{runs}  limit 是整数 {hit_type}/{runs}  "
               f"prompt_tokens={pt}")
