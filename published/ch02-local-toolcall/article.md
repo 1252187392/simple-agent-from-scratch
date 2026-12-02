@@ -44,6 +44,8 @@
 - 工具声明用原生 `tools` 参数那套 JSON Schema，不自己发明一套散文格式。好处是类型、必填项、"什么时候不该用"都能表达，切回原生时这段代码原样搬过去。
 - 调用输出用 JSON 代码块。原生 function call 传的就是 JSON `arguments`，模型见过大量这种形状，第 5 节的实验里不给格式约定，它自己写出来的也是 `{"name": ..., "arguments": ...}`。
 
+这条路不是野路子。伯克利的 BFCL 榜单（ICML 2025）把模型分成两类来评：FC 是原生支持 function calling，Prompt 就是用模型普通文本生成能力来模拟调用。后者正是这篇文章在做的事，榜单还专门给这类模型算了一列格式敏感度。
+
 ---
 
 ## 二、最简版：跑通一次工具调用
@@ -116,6 +118,8 @@ TOOLS_SCHEMA = [
 - `description` 写的是"什么时候用、什么时候不该用"。"不要猜文件内容"这句话不是装饰，模型在没法读到文件时会编一段内容出来，第 6 节有这种情况。
 - `required` 和 `additionalProperties: false` 是给模型的约束，也是给你自己的检查清单。
 - `limit` 写成 `integer` 而不是 `string`，模型就会给数字 `20` 而不是字符串 `"20"`，下游少一步转换。
+
+还有一处差异要说明。原生 strict 模式要求 `properties` 里每个字段都出现在 `required` 里，可选参数要写成 `"type": ["integer", "null"]`。文中为了让 schema 短一点，`limit` 是可选、没进 `required`，这在本地协议里没问题（参数由我们自己校验），搬回原生 `tools` 并打开 `strict` 时会被拒绝。
 
 schema 直接塞进 system prompt：
 
@@ -822,6 +826,8 @@ cd code && python step6_many_tools.py --schema
 
 约定写"只输出一个"时，三次里两次照样给两个块，剩下一次只写了 1.txt，2.txt 没写。约定对"一次输出几个"基本没有约束力，客户端本来就该支持多块解析：
 
+官方文档里的做法能在协议层关掉并行：OpenAI 传 `parallel_tool_calls=False`，Anthropic 传 `tool_choice={"type": "auto", "disable_parallel_tool_use": True}`。都是请求参数，不是提示词。本地协议没有这个开关，只能靠客户端容错，多块一起收。
+
 ```python
 BLOCK_RE = re.compile(r"```(?:tool|json)?\s*(\{.*?\})\s*```", re.S)
 
@@ -860,7 +866,7 @@ def blocks(content):
 
 - 用的模型支持 `tools`，而且只跑这一家：直接用原生，省掉整篇文章的代码。
 - 要接本地小模型，或者同一份逻辑要在几家之间切：本地协议。schema 那段原样复用，切回原生只删解析。
-- 需要极强格式保证、且能本地推理：还有一招是约束解码。llama.cpp 的 GBNF、outlines、vLLM 的 guided_json 都能在采样层把不合法的 token 直接屏蔽，解析失败率可以压到 0。这条路要求控制推理过程，走 API 用不了，我这里没有本地推理环境，没有实测。
+- 需要极强格式保证、且能本地推理：还有一招是约束解码。llama.cpp 的 GBNF、outlines、vLLM 的 guided_json 都能在采样层把不合法的 token 直接屏蔽。限定条件是 schema：引擎得支持你用的那套 JSON Schema 语法。JSONSchemaBench 用一万个真实 schema 测过六个引擎，覆盖率和合规率都不是 100%，用上引擎不认识的约束就会退化成报错。这条路要求控制推理过程，走 API 用不了，我这里没有本地推理环境，没有实测。
 
 ---
 
@@ -880,3 +886,19 @@ def blocks(content):
 12. 参数语义写不清，模型会自己拍数值（"全部"拍成 1000 或 1000000）。"一次只能输出一个块"这种约定也约束不住，客户端按多块解析就对了。
 
 下一篇处理上下文：历史越来越长，什么时候裁、裁哪里、裁了以后模型还认不认得任务。
+
+---
+
+## 参考资料
+
+设计上的判断不是我拍脑袋定的，下面几份是写完之后逐条对照过的：
+
+- OpenAI，Function calling 与 Structured Outputs：工具声明字段、strict 模式的两条硬要求、`parallel_tool_calls` 开关。https://developers.openai.com/api/docs/guides/function-calling
+- Anthropic，Tool use：`input_schema`、`tool_result` 必须紧跟 `tool_use`、`disable_parallel_tool_use`。https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview
+- DeepSeek，Tool Calls：strict 模式支持的 JSON Schema 类型。https://api-docs.deepseek.com/guides/tool_calls/
+- Patil 等，The Berkeley Function Calling Leaderboard（ICML 2025）：把 FC 与 Prompt 两类调用分开评测，串行/并行、AST 判分、格式敏感度。https://proceedings.mlr.press/v267/patil25a.html
+- Yao 等，ReAct（ICLR 2023）：Thought/Action/Observation 范式，以及不真正交互时幻觉从哪来。https://arxiv.org/abs/2210.03629
+- Willard & Louf，Efficient Guided Generation（Outlines）：约束解码怎么保证结构。https://arxiv.org/abs/2307.09702
+- Dong 等，XGrammar（MLSys 2025）：CFG 约束解码的工程实现，明确面向 structured function calls。https://arxiv.org/abs/2411.15100
+- Geng 等，JSONSchemaBench：六个约束解码引擎在一万个真实 schema 上的覆盖率与合规率。https://arxiv.org/abs/2501.10868
+- MoonBit，DeepSeek V4 本地推理：`｜DSML｜` 是词表里的特殊 token，工具调用标记是它拼出来的文本协议。https://www.moonbitlang.com/blog/local-inference-deepseek-v4-flash
