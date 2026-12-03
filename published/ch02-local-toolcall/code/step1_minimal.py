@@ -1,7 +1,8 @@
 """
 最简版：不传 tools 参数，用 JSON Schema 描述工具，用 JSON 代码块调用。
 
-演示两个工具：read_file 和 write_file。
+这一章的例子都是"一次调用一个工具"：模型输出一个调用，客户端执行，
+结果回灌，模型据结果给答案。多步循环放在文件末尾，是下一章的内容。
 
 跑法：  python step1_minimal.py
 """
@@ -107,14 +108,14 @@ FINAL_RE = re.compile(r"```final\s*(.*?)\s*```", re.S)
 
 
 def parse_call(text):
-    """没有工具块就返回 None（视为任务结束）。"""
+    """没有工具块就返回 None。"""
     m = TOOL_RE.search(text)
     if not m:
         return None
     try:
         obj = json.loads(m.group(1))
     except json.JSONDecodeError:
-        return None                      # 坏 JSON 当成没解析到，交给上层重试
+        return None                      # 坏 JSON 当成没解析到
     return {"name": obj.get("name"),
             "arguments": obj.get("arguments") or {}}
 
@@ -124,41 +125,71 @@ def parse_final(text):
     return m.group(1).strip() if m else text.strip()
 
 
-# ── 循环：调模型 → 解析 → 执行 → 结果回灌 ────────────────
-def run(task, max_steps=6, verbose=True):
+# ── 一次调用：模型要工具 → 执行 → 结果回灌 → 模型给答案 ────
+def call_once(task, verbose=True):
+    """只跑一次工具调用，最多两轮对话。"""
+    messages = [{"role": "system", "content": SYSTEM},
+                {"role": "user", "content": task}]
+
+    content = chat(messages, max_tokens=800, temperature=0.2)     # 第 1 轮
+    messages.append({"role": "assistant", "content": content})
+    if verbose:
+        print(f"[第 1 轮] 模型输出：\n{content}")
+
+    call = parse_call(content)
+    if call is None:                       # 没要工具，直接就是答案
+        return parse_final(content)
+
+    fn = TOOLS.get(call["name"])
+    try:
+        result = fn(**call["arguments"]) if fn else f"没有这个工具：{call['name']}"
+    except Exception as e:
+        result = f"工具执行出错：{e}"        # 报错也要回灌，别往下抛
+
+    result = str(result)[:2000]
+    if verbose:
+        print(f"[执行] {call['name']}({call['arguments']}) -> {result[:200]!r}")
+
+    messages.append({"role": "user", "content": f"工具结果：{result}"})   # 回灌
+    content = chat(messages, max_tokens=800, temperature=0.2)     # 第 2 轮
+    if verbose:
+        print(f"[第 2 轮] 模型输出：\n{content}")
+        if parse_call(content):
+            print("[注意] 第 2 轮里还有工具块，模型想接着调。"
+                  "这一章的客户端只支持一次调用，只能把原文当答案返回。")
+    return parse_final(content)
+
+
+# ── 引子：把"一次"变成"多步"，只需要一个 while（下一章展开）──
+def run(task, max_steps=6, verbose=False):
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": task}]
     for step in range(1, max_steps + 1):
         content = chat(messages, max_tokens=800, temperature=0.2)
         messages.append({"role": "assistant", "content": content})
-        if verbose:
-            print(f"\n[第 {step} 轮] 模型输出：\n{content}")
-
         call = parse_call(content)
-        if call is None:                       # 没有工具块 = 结束
+        if call is None:                                  # 没有工具块 = 结束
             return parse_final(content)
-
-        fn = TOOLS.get(call["name"])
+        if verbose:
+            print(f"[第 {step} 轮] {call['name']}({call['arguments']})")
         try:
-            result = fn(**call["arguments"]) if fn else f"没有这个工具：{call['name']}"
+            result = str(TOOLS[call["name"]](**call["arguments"]))
         except Exception as e:
             result = f"工具执行出错：{e}"
-
-        result = str(result)[:2000]
-        if verbose:
-            print(f"[执行] {call['name']}({call['arguments']}) -> {result[:200]!r}")
-        # 结果当作一条 user 消息回灌，模型下一轮才看得见
-        messages.append({"role": "user", "content": f"工具结果：{result}"})
+        messages.append({"role": "user", "content": f"工具结果：{result[:2000]}"})
     return "达到步数上限"
 
 
 if __name__ == "__main__":
     tasks = [
-        "读 notes.txt，把第一行写进 first.txt",
-        "读 README.md 的第一行，告诉我写了什么",      # 这个文件不存在
+        "notes.txt 第一行写了什么",                       # 一次 read_file
+        "把「已完成」三个字写进 status.txt",                # 一次 write_file
     ]
     for task in tasks:
         print("=" * 70)
         print("任务：", task)
-        answer = run(task)
-        print("\n最终答案：", answer)
+        print("\n最终答案：", call_once(task))
+
+    print("=" * 70)
+    print("任务： 读 README.md 的第一行（文件不存在）")
+    print("\n最终答案：", call_once("读 README.md 的第一行，告诉我写了什么"))

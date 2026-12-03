@@ -18,11 +18,11 @@ md("""
 # 从零实现 Agent（二）：不用 tools 参数，自己实现 function call
 
 这是可执行的配套 notebook。逻辑都在 `./code/` 的 `.py` 文件里，这里只负责调用和展示真实输出。
-改任何一个数字重跑，看到的都是刚生成的结果。
+改任何一个参数重跑，看到的就是刚生成的结果。
 
 配套文章：`./article.md`
 
-> 建议按顺序执行。第 2、3 节不调 API，跑得很快；第 4 到 7 节会发起真实请求。
+> 这一章的例子都是"一次调用一个工具"。多步循环在最后一节露个骨架，展开在下一篇。
 """)
 
 code("""
@@ -42,9 +42,9 @@ print("key      :", "已加载" if config.API_KEY else "缺失")
 
 # ── 第 2 节 ──
 md("""
-## 二、最简版
+## 二、一次调用
 
-`run()` 就是六段代码拼起来的循环。下面让它读一行、再写一行，两个工具都用上。
+`call_once()` 只走两轮：模型要工具，客户端执行并把结果回灌，模型给答案。
 """)
 
 code("""
@@ -52,27 +52,27 @@ import importlib
 import step1_minimal as s1
 
 s1 = importlib.reload(s1)
-print("任务：读 notes.txt，把第一行写进 first.txt")
-answer = s1.run("读 notes.txt，把第一行写进 first.txt")
-print("\\n最终答案：", answer)
+print("任务：notes.txt 第一行写了什么")
+print("答案：", s1.call_once("notes.txt 第一行写了什么"))
 """)
 
 md("""
-### 工具报错也要回灌
+### 写文件时，模型会想再读一次
 
-同一个循环，任务指向一个不存在的文件。模型会拿到错误文本，然后自己处理。
+这一次它写成功了，但第 2 轮又想读回来确认。这一章的客户端只支持一次调用，
+所以只能把它的下一个工具块当答案返回，`call_once` 会打一行提示。
 """)
 
 code("""
-answer = s1.run("读 README.md 的第一行，告诉我写了什么")
-print("\\n最终答案：", answer)
+print("任务：把「已完成」三个字写进 status.txt")
+print("答案：", s1.call_once("把「已完成」三个字写进 status.txt"))
 """)
 
 # ── 第 3 节 ──
 md("""
 ## 三、解析
 
-六个真实样本，两个解析器。这一节不调 API。
+七个样本，两个解析器。这一节不调 API。
 """)
 
 code("""
@@ -84,7 +84,7 @@ for label, text in SAMPLES.items():
         naive = repr(naive_parse(text))
     except Exception as e:
         naive = f"抛 {type(e).__name__}"
-    rows.append({"样本": label, "naive": naive[:34], "宽松": repr(tolerant_parse(text))[:44]})
+    rows.append({"样本": label, "naive": naive[:34], "宽松": repr(tolerant_parse(text))[:46]})
 pd.DataFrame(rows)
 """)
 
@@ -94,14 +94,15 @@ md("""
 
 code("""
 print(tolerant_parse(SAMPLES["被截断"]))
-print("最终还是 None:", tolerant_parse(SAMPLES["只说不做"]))
+print("只说不做 ->", tolerant_parse(SAMPLES["只说不做"]))
+print("JSON 的 limit:", repr(tolerant_parse(SAMPLES["数字参数"])["arguments"]["limit"]))
 """)
 
 # ── 第 4 节 ──
 md("""
 ## 四、三种格式
 
-用同一条任务跑三种格式，看第一轮输出的形状。`run_task` 是 `step3_formats.py` 里的完整循环。
+同一条任务跑三种格式，看第一轮输出的形状。`run_task` 是 `step3_formats.py` 里的完整循环。
 """)
 
 code("""
@@ -109,19 +110,21 @@ import importlib
 import step3_formats as s3
 
 s3 = importlib.reload(s3)
-task = "把 notes.txt 的第一行原样写入 first.txt"
+task = "把「已完成」三个字写进 status.txt"
 for fmt in s3.FORMATS:
+    if os.path.exists("status.txt"):
+        os.remove("status.txt")
     r = s3.run_task(fmt, task)
     print(f"{fmt:6s} 首轮可解析={r['first_parse_ok']} 轮数={r['steps']} "
           f"调用={[c['name'] for c in r['calls']]}")
-    print("       结论:", r["content"][:60].replace("\\n", " "))
+    print("       文件写出来了吗:", os.path.exists("status.txt"))
 """)
 
 # ── 第 5 节 ──
 md("""
 ## 五、守格式
 
-### 不给格式约定，模型自己发明标签
+### 只给声明，不给格式
 """)
 
 code("""
@@ -130,7 +133,7 @@ import step4_guard as s4
 
 s4 = importlib.reload(s4)
 shapes = s4.exp_a()
-print("5 次里出现的标签写法种类:", len(set(shapes)))
+print("两组各 5 次的分布见上面输出")
 """)
 
 md("""
@@ -170,84 +173,53 @@ print("最终:", json.dumps(call, ensure_ascii=False)[:120])
 
 # ── 第 6 节 ──
 md("""
-## 六、循环
+## 六、工具变多与一次多个
 
-### 正常跑完
-
-看每轮的 `in` 怎么涨：每轮都把完整历史重发一遍。
+只跑每档各 1 次，完整的三次采样在 `python step5_many_tools.py`。
 """)
 
 code("""
 import importlib
-import step5_loop as s5
+import step5_many_tools as s5
 
 s5 = importlib.reload(s5)
-r = s5.run("读 notes.txt 里的预算，把这一行写进 budget.txt，然后读回来确认写进去了",
-           verbose=False)
-print("状态:", r["status"], "| 轮数:", r["step"], "| 累计 in/out:", r["in"], r["out"])
-print("答案:", r.get("final", "")[:80])
-""")
-
-md("""
-### 步数上限与截断
-""")
-
-code("""
-r = s5.run("读 notes.txt 里的预算，把这一行写进 budget.txt，然后读回来确认", max_steps=2, verbose=False)
-print("max_steps=2 ->", r["status"], "| 累计 in:", r["in"])
-
-poem = ("调用 write_file 把这首诗存进 long.txt，正文必须是这四句原样重复二十遍："
-        "床前明月光，疑是地上霜。举头望明月，低头思故乡。")
-rows = []
-for mt in [25, 60, 120]:
-    for label, extra in [("关思考", {"reasoning": "none"}), ("开思考", {})]:
-        rr = s5.run(poem, max_tokens=mt, verbose=False, **extra)
-        rows.append({"max_tokens": mt, "思考": label, "finish": rr["finish"],
-                     "结论": rr["status"], "开头": repr(rr["content"][:34])})
-pd.DataFrame(rows)
-""")
-
-# ── 第 7 节 ──
-md("""
-## 七、工具变多与一次多个
-
-### 工具数量
-
-只跑每档各 1 次，完整的三次采样在 `python step6_many_tools.py`。
-""")
-
-code("""
-import importlib
-import step6_many_tools as s6
-
-s6 = importlib.reload(s6)
 rows = []
 for n in [2, 8, 16]:
-    system = s6.build_system(n)
-    content, pt, _ = s6.chat([{"role": "system", "content": system},
-                             {"role": "user", "content": "把字符串 hello 写进 hello.txt"}],
-                            max_tokens=400, temperature=0.2)
-    rows.append({"工具数": n, "选中": s6.chosen(content),
-                 "prompt_tokens": pt})
+    system = s5.build_system(n)
+    content, pt, _ = s5.chat([{"role": "system", "content": system},
+                              {"role": "user", "content": "把字符串 hello 写进 hello.txt"}],
+                             max_tokens=400, temperature=0.2)
+    rows.append({"工具数": n, "选中": s5.chosen(content), "prompt_tokens": pt})
 pd.DataFrame(rows)
 """)
 
 md("""
-### 约定决定能不能一次输出多个块
+### 约定决定不了能不能一次输出多个块
 """)
 
 code("""
-s6.exp_parallel()
+s5.exp_parallel()
 """)
 
 md("""
 ### 参数语义
-
-"返回全部命中"没有对应的值，模型会自己拍一个数。
 """)
 
 code("""
-s6.exp_param_semantics()
+s5.exp_param_semantics()
+""")
+
+# ── 第 8 节 ──
+md("""
+## 八、把一次变成多步
+
+`run()` 就是第 2 节的 `call_once` 加一个 `for`：有工具块就再调一轮，没有就结束。
+这一章只用它验证一下骨架能跑，循环的坑在第 3 篇。
+""")
+
+code("""
+print("任务：读 notes.txt 的预算，写进 budget.txt，再读回来确认")
+print("答案：", s1.run("读 notes.txt 里的预算，把这一行写进 budget.txt，然后读回来确认", verbose=True))
 """)
 
 md("""
@@ -255,11 +227,9 @@ md("""
 
 ## 接下来
 
-主线第 2 篇：`./article.md`
-第 1 篇：`../ch01-llm-api/article.md`
-番外（provider 封装）：`../aux01-provider/article.md`
-
-下一篇处理上下文：历史越来越长，什么时候裁、裁哪里、裁了以后模型还认不认得任务。
+- 第 1 篇：`../ch01-llm-api/article.md`
+- 番外（provider 封装）：`../aux01-provider/article.md`
+- 下一篇（循环与终止）：`../ch03-agent-loop/`
 """)
 
 nb.cells = cells

@@ -161,20 +161,23 @@ TASKS = [
     ("notes.txt 第一行写了什么", "项目", None),
     ("notes.txt 里的预算是多少元", "128", None),
     ("notes.txt 有几行非空行", "4", None),
-    ("把 notes.txt 的第一行原样写入 first.txt", "项目", "first.txt"),
-    ("读 notes.txt 里的剩余额度，把那个数字写进 left.txt", "32", "left.txt"),
-    ("把 notes.txt 的四行合并成一行写进 one.txt", "剩余", "one.txt"),
+    ("把「已完成」三个字写进 status.txt", "已完成", "status.txt"),
+    ("把数字 1024 写进 answer.txt", "1024", "answer.txt"),
+    ("把「预算 128 元」写进 budget.txt", "预算", "budget.txt"),
 ]
 
 
 def success(r, expect, outfile):
-    """回复里出现答案，或者写出来的文件里有答案，都算成功。"""
-    if expect in re.sub(r"[,\s]", "", r["content"]):
-        return True
-    if outfile and os.path.exists(outfile):
+    """写文件的任务只看文件有没有落地，读任务才看回复。
+
+    模型完全可能在没调用工具的情况下说"已完成"，所以写任务不能认回复。
+    """
+    if outfile is not None:
+        if not os.path.exists(outfile):
+            return False
         body = open(outfile, encoding="utf-8").read()
         return expect in re.sub(r"[,\s]", "", body)
-    return False
+    return expect in re.sub(r"[,\s]", "", r["content"])
 
 
 def run_all(times=3):

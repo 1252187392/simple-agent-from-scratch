@@ -1,24 +1,72 @@
 """
-循环层：什么时候算结束，失控了怎么拦住。
+第 3 篇（循环与终止）的第 1 个实验文件，从第 2 篇搬过来。
 
-四种情况都跑一遍：
-  1. 正常多步任务（读文件、写文件、读回来确认）
+四种情况：
+  1. 正常多步任务（读、写、读回确认）
   2. max_steps 太小（被自己的上限砍掉）
-  3. max_tokens 太小（半截 JSON / 写到一半的 final）
+  3. max_tokens 太小（半截 JSON / 空内容）
   4. 模型只说不做（被当成"任务完成"）
+
+跑法：  python step1_loop.py
 """
 import json
 import re
 
 import httpx
 from config import BASE_URL, API_KEY, MODEL, EXTRA_HEADERS
-from step1_minimal import read_file, write_file, TOOLS_SCHEMA
 
 HEADERS = {
     "Authorization": f"Bearer {API_KEY}",
     "Content-Type": "application/json",
     **EXTRA_HEADERS,
 }
+
+
+def chat(messages, **params):
+    body = {"model": MODEL, "messages": messages, **params}
+    resp = httpx.post(f"{BASE_URL}/chat/completions", headers=HEADERS, json=body, timeout=180)
+    if resp.status_code != 200:
+        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+    data = resp.json()
+    choice = data["choices"][0]
+    return {
+        "content": choice["message"].get("content") or "",
+        "finish_reason": choice.get("finish_reason"),
+        "in": data["usage"]["prompt_tokens"],
+        "out": data["usage"]["completion_tokens"],
+    }
+
+
+# ── 两个文件工具，和第 2 篇一致 ────────────────────────────
+def read_file(path, limit=2000):
+    with open(path, encoding="utf-8") as f:
+        return f.read()[:int(limit)]
+
+
+def write_file(path, content):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    return f"已写入 {len(content)} 个字符到 {path}"
+
+
+TOOLS = {"read_file": read_file, "write_file": write_file}
+
+TOOLS_SCHEMA = [
+    {"type": "function", "function": {
+        "name": "read_file",
+        "description": "读取文本文件的全部内容。需要知道文件里写了什么时用它。",
+        "parameters": {"type": "object",
+                       "properties": {"path": {"type": "string"},
+                                      "limit": {"type": "integer"}},
+                       "required": ["path"], "additionalProperties": False}}},
+    {"type": "function", "function": {
+        "name": "write_file",
+        "description": "把文本写入文件，文件已存在会覆盖。",
+        "parameters": {"type": "object",
+                       "properties": {"path": {"type": "string"},
+                                      "content": {"type": "string"}},
+                       "required": ["path", "content"], "additionalProperties": False}}},
+]
 
 SYSTEM = f"""你是一个会使用工具的助手。可用工具用 JSON Schema 描述：
 
@@ -38,8 +86,6 @@ SYSTEM = f"""你是一个会使用工具的助手。可用工具用 JSON Schema 
 TOOL_RE = re.compile(r"```tool\s*(\{.*?\})\s*```", re.S)
 FINAL_RE = re.compile(r"```final\s*(.*?)\s*```", re.S)
 
-TOOLS = {"read_file": read_file, "write_file": write_file}
-
 
 def parse_call(text):
     m = TOOL_RE.search(text)
@@ -50,21 +96,6 @@ def parse_call(text):
     except json.JSONDecodeError:
         return None
     return {"name": obj.get("name"), "arguments": obj.get("arguments") or {}}
-
-
-def chat(messages, **params):
-    body = {"model": MODEL, "messages": messages, **params}
-    resp = httpx.post(f"{BASE_URL}/chat/completions", headers=HEADERS, json=body, timeout=180)
-    if resp.status_code != 200:
-        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
-    data = resp.json()
-    choice = data["choices"][0]
-    return {
-        "content": choice["message"].get("content") or "",
-        "finish_reason": choice.get("finish_reason"),
-        "in": data["usage"]["prompt_tokens"],
-        "out": data["usage"]["completion_tokens"],
-    }
 
 
 def run(task, max_steps=6, max_tokens=800, verbose=True, reasoning=None):
@@ -83,7 +114,6 @@ def run(task, max_steps=6, max_tokens=800, verbose=True, reasoning=None):
             print(f"         {r['content']!r}")
 
         if r["finish_reason"] == "length":
-            # 输出被截断：这一轮的内容是残的，绝不能当答案
             return {"status": "被截断", "step": step, "in": total_in, "out": total_out,
                     "content": r["content"], "finish": r["finish_reason"]}
 
@@ -101,7 +131,6 @@ def run(task, max_steps=6, max_tokens=800, verbose=True, reasoning=None):
         try:
             result = str(fn(**call["arguments"]))
         except Exception as e:
-            # 工具抛异常也要当结果回灌，否则整个循环就断了
             result = f"工具执行出错：{e}"
         if verbose:
             print(f"         -> 执行 {call['name']}({call['arguments']}) = {result[:80]!r}")
@@ -111,7 +140,6 @@ def run(task, max_steps=6, max_tokens=800, verbose=True, reasoning=None):
             "content": "", "finish": None}
 
 
-# 真实输出：ReAct 格式下模型把 Observation 和结论自己编完了（来自第 4 节的格式对比）
 FAKE_TRAJECTORY = """Thought: 我需要先读取该文件内容。
 Action: read_file
 Action Input: notes.txt
@@ -126,8 +154,7 @@ Final Answer: notes.txt 里一共四行，预算 128 元。"""
 
 
 def demo_只说不做():
-    """把真实输出喂给"没工具块就结束"的判定，看看会怎样。"""
-    call = parse_call(FAKE_TRAJECTORY)          # JSON 解析器找不到块
+    call = parse_call(FAKE_TRAJECTORY)
     print("  解析结果:", call)
     print("  判定:", "结束" if call is None else "继续")
     print("  结尾有没有 Observation:", bool(re.search(r"(?m)^Observation:", FAKE_TRAJECTORY)))
