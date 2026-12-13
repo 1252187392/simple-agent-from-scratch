@@ -68,6 +68,24 @@ print("任务：把「已完成」三个字写进 status.txt")
 print("答案：", s1.call_once("把「已完成」三个字写进 status.txt"))
 """)
 
+md("""
+### 声明可以从签名生成
+
+`tools_schema.py` 用 `inspect` 从类型注解生成同一份 schema，再和手写版比结构。
+""")
+
+code("""
+import importlib
+import tools_schema as ts
+
+ts = importlib.reload(ts)
+hand = {t["function"]["name"]: t for t in s1.TOOLS_SCHEMA}
+for fn in (ts.read_file, ts.write_file):
+    gen = ts.schema_from(fn)
+    print(fn.__name__, "结构一致:", ts.strip_desc(gen) == ts.strip_desc(hand[fn.__name__]))
+print("散文版:", ts.to_string_style(ts.read_file))
+""")
+
 # ── 第 3 节 ──
 md("""
 ## 三、解析

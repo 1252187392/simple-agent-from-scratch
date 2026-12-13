@@ -28,13 +28,13 @@ def chat(messages, **params):
 
 
 # ── 工具本身：普通的 Python 函数 ──────────────────────────
-def read_file(path, limit=2000):
+def read_file(path: str, limit: int = 2000) -> str:
     """读文件全文，最多返回 limit 个字符。"""
     with open(path, encoding="utf-8") as f:
         return f.read()[:int(limit)]
 
 
-def write_file(path, content):
+def write_file(path: str, content: str) -> str:
     """写文件，返回写了多少字符。"""
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)

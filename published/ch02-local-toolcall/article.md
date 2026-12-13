@@ -21,6 +21,7 @@
 7. [和原生 function call 的差别](#七和原生-function-call-的差别)
 8. [把一次变成多步](#八把一次变成多步)
 9. [小结](#九小结)
+10. [参考资料](#十参考资料)
 
 ---
 
@@ -58,12 +59,12 @@ cd code && python step1_minimal.py
 工具就是普通函数，一个读、一个写：
 
 ```python
-def read_file(path, limit=2000):
+def read_file(path: str, limit: int = 2000) -> str:
     with open(path, encoding="utf-8") as f:
         return f.read()[:int(limit)]
 
 
-def write_file(path, content):
+def write_file(path: str, content: str) -> str:
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     return f"已写入 {len(content)} 个字符到 {path}"
@@ -121,6 +122,68 @@ TOOLS_SCHEMA = [
 - `limit` 写成 `integer` 而不是 `string`，模型就会给数字 `2000` 而不是字符串 `"2000"`，下游少一步转换。
 
 还有一处差异要说明。原生 strict 模式要求 `properties` 里每个字段都出现在 `required` 里，可选参数要写成 `"type": ["integer", "null"]`。文中为了让 schema 短一点，`limit` 是可选、没进 `required`，这在本地协议里没问题（参数由我们自己校验），搬回原生 `tools` 并打开 `strict` 时会被拒绝。
+
+### 声明可以从函数签名生成
+
+工具声明要说清四件事：叫什么、做什么、参数是什么类型、什么时候该用。Hugging Face 的 Agents Course 在 Unit 1「什么是工具」里给过一个更细的拆法：函数功能的文本描述、可调用对象、带类型的参数、（可选）带类型声明的输出。那门课最初手写了这么一行：
+
+```text
+Tool Name: calculator, Description: Multiply two integers., Arguments: a: int, b: int, Outputs: int
+```
+
+然后它就换了个思路：这些信息 Python 的函数签名里全都有，用 `inspect` 读出来自动生成，不用手抄。
+
+理由是对的。手写的声明和实现会漂移：哪天给 `read_file` 加个参数，忘了改 schema，模型就永远调不对。
+
+只是它生成的是那行散文。我把它改成生成 schema，二十行：
+
+```python
+TYPES = {str: "string", int: "integer", float: "number", bool: "boolean"}
+
+
+def schema_from(func):
+    """从带类型注解的函数生成原生 tools 那套 JSON Schema。"""
+    sig = inspect.signature(func)
+    props, required = {}, []
+    for p in sig.parameters.values():
+        props[p.name] = {"type": TYPES[p.annotation]}
+        if p.default is inspect._empty:        # 没有默认值 = 必填
+            required.append(p.name)
+    doc = (func.__doc__ or "").strip().splitlines()
+    return {
+        "type": "function",
+        "function": {
+            "name": func.__name__,
+            "description": doc[0] if doc else "",
+            "parameters": {
+                "type": "object",
+                "properties": props,
+                "required": required,
+                "additionalProperties": False,
+            },
+        },
+    }
+```
+
+两个函数加上类型注解就能用，跑一遍顺手和手写版比结构：
+
+```bash
+cd code && python tools_schema.py
+```
+
+```text
+─── 和手写的 TOOLS_SCHEMA 比结构 ───
+  read_file   结构一致: True
+  write_file  结构一致: True
+
+─── 另一种生成方式：单行散文（HF 课程的做法）───
+  Tool Name: read_file, Description: 读文件全文，最多返回 limit 个字符。, Arguments: path: str, limit: int, Outputs: str
+  Tool Name: write_file, Description: 写文件，返回写了多少字符。, Arguments: path: str, content: str, Outputs: str
+```
+
+同一份签名，两种产出。散文那行读起来挺清楚，但 `Outputs: str` 在原生协议里没有对应字段，OpenAI 的 `function` 只有 `name`、`description`、`parameters`（加一个 `strict` 开关）。输出类型只能塞进 `description` 里当提示，参数的类型却写在 schema 里，是硬约束：模型给出字符串 `"2000"`，`strict` 模式会直接拒。
+
+这就是"从签名生成"和"生成成什么"是两件事。前者省掉抄写，后者决定这份声明能不能塞进 `tools` 参数。
 
 schema 直接塞进 system prompt：
 
@@ -761,6 +824,8 @@ def blocks(content):
 
 - 用的模型支持 `tools`，而且只跑这一家：直接用原生，省掉整篇文章的代码。
 - 要接本地小模型，或者同一份逻辑要在几家之间切：本地协议。schema 那段原样复用，切回原生只删解析。
+工具清单这块正在标准化，方向是 MCP（Model Context Protocol）：一个开放协议，规定应用怎么把工具、资源和提示词交给模型，换框架不用重写一遍工具接口。它解决的是"工具从哪来、怎么描述"，调用怎么解析还是各家自己的事。
+
 - 需要极强格式保证、且能本地推理：还有一招是约束解码。llama.cpp 的 GBNF、outlines、vLLM 的 guided_json 都能在采样层把不合法的 token 直接屏蔽。限定条件是 schema：引擎得支持你用的那套 JSON Schema 语法。JSONSchemaBench 用一万个真实 schema 测过六个引擎，覆盖率和合规率都不是 100%，用上引擎不认识的约束就会退化成报错。这条路要求控制推理过程，走 API 用不了，我这里没有本地推理环境，没有实测。
 
 ---
@@ -800,7 +865,7 @@ def run(task, max_steps=6):
 ## 九、小结
 
 1. 不传 `tools` 时模型不知道有工具。工具声明、输出格式、解析、执行、回灌五件事全是客户端的。
-2. 工具声明用原生 `tools` 那套 JSON Schema：`description` 写清何时用何时不用，`required` 和 `additionalProperties` 写死，数字参数标 `integer`。
+2. 工具声明用原生 `tools` 那套 JSON Schema：`description` 写清何时用何时不用，`required` 和 `additionalProperties` 写死，数字参数标 `integer`。声明可以用 `inspect` 从函数签名生成，但生成成 schema 才有约束力，生成成散文就只是个提示。
 3. 声明不等于格式。只给声明不给格式时，散文声明 5 次全吐 `<tool_call>` 标签、内部三种形状；schema 声明 5 次全吐原生特殊 token（带 `DSML`）。两边都解析不了，格式必须单独约定。
 4. 调用输出用 `tool` 代码块，围栏名别用 `json`，免得和正文里的 JSON 示例混淆。结束用 `final` 块。
 5. 工具结果以 `user` 消息回灌，紧跟那条带工具块的 assistant 消息；工具异常也要回灌，不要抛。
@@ -812,3 +877,24 @@ def run(task, max_steps=6):
 11. 一次调用只够一个来回。模型写完会想读回确认、失败会想换参数重试，这些都需要下一轮，循环是下一篇的事。
 
 下一篇：把 `call_once` 改成循环之后，什么时候停、怎么防止它绕圈。代码在 `published/ch03-agent-loop/`。
+
+---
+
+## 十、参考资料
+
+工具调用协议、格式敏感度、约束解码这几处结论的外部门依据：
+
+| 资料 | 用来核对什么 | 链接 |
+|---|---|---|
+| OpenAI Function calling | 工具声明字段、`strict` 模式、并行开关 | https://developers.openai.com/api/docs/guides/function-calling |
+| OpenAI Structured Outputs | `strict` 与 JSON mode 的区别 | https://developers.openai.com/api/docs/guides/structured-outputs |
+| Anthropic Tool use | `input_schema`、`tool_result` 顺序、禁用并行 | https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview |
+| Anthropic Define tools | 好/坏 `description` 对比、`input_examples` | https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools |
+| DeepSeek Tool Calls | `strict` 模式支持哪些 schema 类型 | https://api-docs.deepseek.com/guides/tool_calls/ |
+| Hugging Face Agents Course · 什么是工具 | 工具四要素、从函数签名生成声明、MCP | https://huggingface.co/learn/agents-course/zh-CN/unit1/tools |
+| Hugging Face Agents Course · 什么是 Function Calling | function calling 是训练出来的能力、`[TOOL_CALLS]` 类特殊 token | https://huggingface.co/learn/agents-course/bonus-unit1/what-is-function-calling |
+| BFCL（ICML 2025） | FC / Prompt 两类评测、格式敏感度 | https://proceedings.mlr.press/v267/patil25a.html |
+| ReAct（ICLR 2023） | Thought/Action/Observation 范式 | https://arxiv.org/abs/2210.03629 |
+| Outlines | 约束解码的原理与保证 | https://arxiv.org/abs/2307.09702 |
+| JSONSchemaBench | 六个引擎覆盖率与合规率实测 | https://arxiv.org/abs/2501.10868 |
+| MCP 规范 | 工具接口标准化的范围 | https://modelcontextprotocol.io/specification |
