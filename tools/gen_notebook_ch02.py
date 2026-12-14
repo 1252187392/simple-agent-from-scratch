@@ -145,17 +145,70 @@ md("""
 
 # ── 三 ──
 md("""
-## 三、声明不该手写
+## 三、手写的说明书会失效
 
-上一段 `SYSTEM` 里的工具说明是我手打的。换成模型真正吃的形态（JSON Schema），长这样：
+第二段 `SYSTEM` 里那段工具说明是我手打的：
 
-```json
-{"type": "function", "function": {"name": "read_file", "description": "...",
- "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
- "required": ["path"], "additionalProperties": false}}}
+```text
+工具：read_file(path) —— 读取文本文件的全部内容。
 ```
 
-函数签名里已经写着 `path: str`、`limit: int = 2000`，再手抄一遍就是在复制信息，抄错也没人管。先给两个函数补上类型注解。注解不是给人看的，是给 `inspect` 读的。
+一个工具、一个参数，手抄没问题。工具多起来就有三个毛病，每个都很具体：
+
+- 漏参数。`read_file` 还有个 `limit`，我忘了写，模型就永远不会去用它。
+- 抄错了没人管。函数签名改成 `limit=3000`，prompt 里还写着 2000，跑起来不报错，行为对不上，而你要花一个小时才发现。
+- 加一个工具要改三处。函数、prompt、解析分支，漏一处就是半死。
+
+模型真正吃的格式很死：一组 JSON Schema，字段名、类型、哪些必填都得写明。这些信息本来就在函数签名里，抄一遍纯属重复劳动。
+""")
+
+md("""
+### Tool：把函数折成 schema
+
+`Tool` 收三样东西，正好对上上面三个毛病：
+
+- 函数本身，给出名字、参数名、参数类型、哪些有默认值
+- docstring 第一行，当工具描述
+- `params`，给每个参数一句话的说明
+
+前两样机器读得出来，第三样只能人写。这是 `inspect` 的边界：它看得见 `limit: int`，看不见「传 0 表示不限」。所以这个类不追求零配置，它追求的是机器能干的别让人干，该人写的别让机器猜。
+
+`read_file` 折出来是这样：
+
+```json
+{"type": "function", "function": {
+  "name": "read_file",
+  "description": "读取文本文件的全部内容，最多返回 limit 个字符。",
+  "parameters": {"type": "object",
+    "properties": {"path":  {"type": "string",  "description": "文件路径"},
+                   "limit": {"type": "integer", "description": "最多返回多少个字符"}},
+    "required": ["path"], "additionalProperties": false}}}
+```
+
+两处细节单独说。`limit` 没进 `required`，因为它有默认值，靠 `p.default is inspect._empty` 那条判断分出来。`additionalProperties: false` 是给模型的硬约束：参数就这几个，别自己编。真编了，`call()` 那边直接 `TypeError`，比它悄悄塞一个 `"encoding": "gbk"` 进来让你调半天强。
+
+类型只认四种基础类型：`str/int/float/bool` 折成 `string/integer/number/boolean`，其余注解一律退化成 `string`。列表、字典、嵌套对象推不出来，那得手写 JSON Schema。这一版的取舍是先够用。
+""")
+
+md("""
+### ToolBox：夹在工具和模型中间的那一层
+
+schema 有了，还得有人把它送出去、把调用接回来。模型那一侧只认文本：进去一段声明文本，出来一段 `{"name": ..., "arguments": ...}` 文本。
+
+`ToolBox` 就这两个动作，一头一个：
+
+- `describe()` 把 N 个 `Tool.schema` 拼成一段文本，塞进 `system`
+- `call(name, arguments)` 拿模型给的字符串查表、执行、把结果变回字符串
+
+夹在中间意味着两边接口都是字符串，于是它有个不显眼但很关键的性质：`call()` 永远返回文本，不抛异常。找不到工具、函数内部报错，都变成一句话交回给模型。异常往上抛，循环就断了；而错误信息本身就是模型下一步最需要的输入。
+
+第四段那个循环能写下去，靠的就是这条性质。
+""")
+
+md("""
+### 例子：两个工具
+
+还是第二段那个 `read_file`，只多了注解和 docstring，再补一个 `write_file`。两个都不到五行。
 """)
 
 code("""
@@ -182,17 +235,17 @@ print(box.describe())
 """)
 
 md("""
-声明不是我写的，是推出来的。逐条对一下：
+声明不是我写的，是长出来的。逐条对一下：
 
 | 声明里的字段 | 从哪来 |
 |---|---|
 | `name` | 函数名 |
 | `description` | docstring 第一行 |
-| `properties.path.type` | 注解 `str` 折成 `string` |
-| `properties.path.description` | `params` 里人写的那句 |
+| `properties.<参数>.type` | 注解 |
+| `properties.<参数>.description` | `params` 里人写的那句 |
 | `required` | 没有默认值的参数 |
 
-`limit` 没进 `required`，因为它有默认值。`additionalProperties: false` 是给模型的硬约束：不许自己加参数。真加了，`call()` 那边会直接 `TypeError`。签名是唯一的来源，验证一下。
+这张表可以直接验证，不用信我。
 """)
 
 code("""
@@ -205,11 +258,7 @@ for p in t.signature.parameters.values():
 """)
 
 md("""
-四种基础类型能对上 `string / integer / number / boolean`，其余注解一律退化成 `string`，这是 `TYPES.get` 的兜底。要传列表、字典或者嵌套对象，这套映射就不够了，得写完整的 JSON Schema——`{"type": "array", "items": {"type": "string"}}` 这种结构推不出来。
-
-两个类的分工是分开的。`Tool` 只管一件事：把函数和那两句人写的语义折成模型要的字典。`ToolBox` 管两件事，`describe()` 把每个 `Tool.schema` 拼成一段文本，`call()` 按名字分发。
-
-分发这一步有三条路，跑一遍看结果。
+分发那一步有三条路：正常、文件不存在、工具名写错。
 """)
 
 code("""
@@ -225,7 +274,7 @@ md("""
 - 文件不存在，函数抛 `FileNotFoundError`，被 `call()` 兜住，变成「工具执行出错：FileNotFoundError: …」。
 - 工具名写错，返回「没有这个工具：read_lines（可用：read_file, write_file）」，顺手把可用清单给它。
 
-第三条最反直觉。异常抛出去，循环就断了；而错误信息本身是模型下一步最需要的输入。模型拿到「没有这个工具」会自己改用 `read_file`，拿到 `FileNotFoundError` 会换个路径再试。这条规矩后面每一篇都成立：工具永远返回文本，不向上抛。
+模型拿到「没有这个工具」会自己改用 `read_file`，拿到 `FileNotFoundError` 会换个路径再试。不用教它怎么应对，把事实告诉它就行。
 
 声明有了，但第二段留下的另一个限制还在：只有两轮。
 """)
