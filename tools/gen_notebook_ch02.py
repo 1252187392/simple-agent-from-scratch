@@ -1,4 +1,13 @@
-"""生成并执行第 2 篇的 notebook（带真实输出）。"""
+"""生成并执行第 2 篇的 notebook（真实 API 输出）。
+
+四段结构：
+  一  为什么让模型调用工具
+  二  最小的一次工具调用（自包含，一个 cell 看全）
+  三  声明别手写：从签名生成 + 一个通用工具类
+  四  两个工具协作：读 A → 翻成英文 → 写 B
+
+跑法：OC_KEY=... python tools/gen_notebook_ch02.py
+"""
 from pathlib import Path
 
 import nbformat as nbf
@@ -14,232 +23,235 @@ cells = []
 md = lambda s: cells.append(nbf.v4.new_markdown_cell(s.strip("\n")))
 code = lambda s: cells.append(nbf.v4.new_code_cell(s.strip("\n")))
 
+# ── 标题 ──
 md("""
-# 从零实现 Agent（二）：不用 tools 参数，自己实现 function call
+# 从零实现 Agent（二）：让模型用上工具
 
-这是可执行的配套 notebook。逻辑都在 `./code/` 的 `.py` 文件里，这里只负责调用和展示真实输出。
-改任何一个参数重跑，看到的就是刚生成的结果。
+模型只会输出文本。工具是你在本地跑的，模型看不见——整章就在补这一段。
+
+第二部分是自包含的：一个 cell 里能看到完整的一条链路。第三、四部分才把代码拆进 `./code/`。
 
 配套文章：`./article.md`
-
-> 这一章的例子都是"一次调用一个工具"。多步循环在最后一节露个骨架，展开在下一篇。
 """)
 
+# ── 环境 ──
+md("## 环境")
 code("""
-import os, sys, json
+import os, sys, json, re
 from pathlib import Path
-import pandas as pd
+import httpx
 
 EP = Path.cwd() / "code"
-os.chdir(EP)                 # notes.txt 等文件在 code/ 下
-sys.path.insert(0, str(EP))
+os.chdir(EP)                         # notes.txt 这些文件在 code/ 下
+sys.path.insert(0, str(EP))          # 后面的 cell 要 import code/ 里的模块
 
-import config
-print("endpoint :", config.BASE_URL)
-print("model    :", config.MODEL)
-print("key      :", "已加载" if config.API_KEY else "缺失")
+BASE = os.environ.get("OC_BASE", "https://opencode.ai/zen/go/v1")
+MODEL = os.environ.get("OC_MODEL", "deepseek-v4.1-flash")
+KEY = os.environ.get("OC_KEY", "")
+print("endpoint :", BASE)
+print("model    :", MODEL)
+print("key      :", "已加载" if KEY else "缺失（在 code/.env 里写 OC_KEY=...，或导出环境变量）")
+
+
+def trace(messages, maxlen=300):
+    '''把 messages 按 [i] role content 打出来。system 这种大块只留长度。'''
+    for i, m in enumerate(messages):
+        c = (m["content"] or "").strip()
+        if len(c) > maxlen:
+            c = f"{c.splitlines()[0][:40]} …（共 {len(c)} 字符，已折叠）"
+        print(f"[{i}] {m['role']:<9} {c}".replace("\\n", "\\n" + " " * 14))
 """)
 
-# ── 第 2 节 ──
+# ── 一 ──
 md("""
-## 二、一次调用
+## 一、为什么让模型调用工具
 
-`call_once()` 只走两轮：模型要工具，客户端执行并把结果回灌，模型给答案。
+模型手里只有文本。问它"notes.txt 第一行写了什么"，它有三个选择：猜、说"我看不到"、或者让你把文件内容贴进 prompt。
+
+前两个是错的，第三个不可扩展：文件有十万行怎么办？每次问都要重贴一遍？更别说"现在几点""查一下库存"这种它根本不知道的事实。
+
+真正想要的是：**模型说"我要读这个文件"，你在本地读完，把结果还给它。** 模型不需要拥有数据，只需要表达意图——表达意图正好是它擅长的事。
+
+麻烦在于原生 `tools` 参数只做掉一半：模型不会自动知道有哪些工具，也不会自动生成工具调用。这套格式是训练时教的、由厂商在采样阶段约束的，你不传 `tools`，模型眼里就只是一段普通对话。剩下的活全在客户端：告诉它有哪些工具、约定输出长什么样、把格式解析出来、执行、把结果送回去。
+
+下面用最少的代码把这条链路走一遍。
+""")
+
+# ── 二 ──
+md("""
+## 二、最小的一次工具调用
+
+一个系统提示、一个工具、两轮对话。没有循环，没有容错，没有解析器——先看清楚链路本身。
+
+跑完把 `messages` 打出来。这是模型眼里的全部世界。
 """)
 
 code("""
-import importlib
-import step1_minimal as s1
+def chat(messages, max_tokens=800):
+    r = httpx.post(f"{BASE}/chat/completions", timeout=180,
+                   headers={"Authorization": f"Bearer {KEY}",
+                            "Content-Type": "application/json",
+                            "x-opencode-session": "ch02-demo"},
+                   json={"model": MODEL, "messages": messages,
+                         "max_tokens": max_tokens, "temperature": 0.2})
+    r.raise_for_status()
+    return r.json()["choices"][0]["message"].get("content") or ""
 
-s1 = importlib.reload(s1)
-print("任务：notes.txt 第一行写了什么")
-print("答案：", s1.call_once("notes.txt 第一行写了什么"))
+
+SYSTEM = '''你有下面这一个工具。要调用它时，只输出一个 tool 代码块，不要输出别的文字：
+
+```tool
+{"name": "read_file", "arguments": {"path": "文件路径"}}
+```
+
+工具：read_file(path) —— 读取文本文件的全部内容。
+工具结果会以「工具结果：...」的形式回给你。任务完成时直接回答，不要再输出代码块。'''
+
+
+def read_file(path, limit=2000):
+    with open(path, encoding="utf-8") as f:
+        return f.read()[:int(limit)]
+
+
+messages = [{"role": "system", "content": SYSTEM},
+            {"role": "user", "content": "notes.txt 第一行写了什么？"}]
+
+content = chat(messages)                                   # 第 1 轮
+messages.append({"role": "assistant", "content": content})
+
+call = json.loads(re.search(r"```tool\\s*(.*?)\\s*```", content, re.S).group(1))
+result = read_file(**call["arguments"])
+messages.append({"role": "user", "content": f"工具结果：{result}"})   # 回灌
+
+answer = chat(messages)                                    # 第 2 轮
+messages.append({"role": "assistant", "content": answer})
+
+trace(messages)
 """)
 
 md("""
-### 写文件时，模型有时会想再读一次
+看 `[2]` 和 `[3]`：模型第二轮看到的，就是它自己上一轮的输出加一条新消息。没有 `tool` 这个角色——工具结果在格式上就是一条 `user` 消息，和人在打字完全一样。
 
-写完之后它可能不放心，再发一个 `read_file` 想核对。这一章的客户端只支持一次调用，
-遇到这种情况只能把那个工具块当答案返回，`call_once` 会打一行提示。
+这一段有三处硬编码，随便哪个都会在真实任务里断掉：
 
-下面这次运行模型直接给了结论，没走那条路——同一份代码，换个时间跑就可能看见。
+- 只认 `read_file` 一个工具，加第二个就要改代码
+- 正则只认完美的 `tool` 代码块。模型多写一句话、围栏写成 `json`、JSON 被 `max_tokens` 截断，全都会炸
+- 只有两轮。模型想再读一次（写完文件回头核对，这很常见），这里给不了
+
+第三段先解决第一个：工具声明不该一个个手写。
+""")
+
+# ── 三 ──
+md("""
+## 三、声明不该手写
+
+刚才 `SYSTEM` 里的工具说明是我手打的。换成模型真正吃的形态（JSON Schema），长这样：
+
+```json
+{"type": "function", "function": {"name": "read_file", "description": "...",
+ "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
+ "required": ["path"], "additionalProperties": false}}}
+```
+
+函数签名里已经写着 `path: str`、`limit: int = 2000`，再手抄一遍就是在复制信息，抄错也没人管。先给两个函数补上类型注解——注解不是给人看的，是给 `inspect` 读的。
 """)
 
 code("""
-print("任务：把「已完成」三个字写进 status.txt")
-print("答案：", s1.call_once("把「已完成」三个字写进 status.txt"))
+def read_file(path: str, limit: int = 2000) -> str:
+    \"\"\"读取文本文件的全部内容，最多返回 limit 个字符。\"\"\"
+    with open(path, encoding="utf-8") as f:
+        return f.read()[:int(limit)]
+
+
+def write_file(path: str, content: str) -> str:
+    \"\"\"把文本写入文件，文件已存在会覆盖。\"\"\"
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    return f"已写入 {len(content)} 个字符到 {path}"
+
+
+from tool import Tool, ToolBox
+
+box = ToolBox(
+    Tool(read_file, params={"path": "文件路径", "limit": "最多返回多少个字符"}),
+    Tool(write_file, params={"path": "目标文件路径", "content": "要写入的完整内容"}),
+)
+print(box.describe())
 """)
 
 md("""
-### 声明可以从签名生成
+名字、参数、类型、哪些必填，全是从签名推出来的。人只写了两样东西：函数第一行 docstring 当描述，`params` 里那几个字说清参数语义。
 
-`tools_schema.py` 用 `inspect` 从类型注解生成同一份 schema，再和手写版比结构。
+分界很清楚——**签名给得出结构，给不出语义。** `limit: int` 能自动变成 `"type": "integer"`，但"传 0 表示不限"这种话推不出来，只能人写。而这句话恰恰是模型最容易搞错的地方：参数说明没写清，任务又说"返回全部命中"，模型会自己拍一个 `limit: 1000`。
+
+`Tool` 和 `ToolBox` 一共六十行，在 `code/tool.py`，两个职责：`describe()` 生成声明文本，`call()` 按名字分发、把异常变成文本返回。找不到工具、函数内部报错，都不该往上抛——报错也是要回灌给模型的结果。
 """)
 
-code("""
-import importlib
-import tools_schema as ts
-
-ts = importlib.reload(ts)
-hand = {t["function"]["name"]: t for t in s1.TOOLS_SCHEMA}
-for fn in (ts.read_file, ts.write_file):
-    gen = ts.schema_from(fn)
-    print(fn.__name__, "结构一致:", ts.strip_desc(gen) == ts.strip_desc(hand[fn.__name__]))
-print("散文版:", ts.to_string_style(ts.read_file))
-""")
-
-# ── 第 3 节 ──
+# ── 四 ──
 md("""
-## 三、解析
+## 四、两个工具一起用
 
-七个样本，两个解析器。这一节不调 API。
+换一个必须用两个工具的任务：**读 `notes.txt`，把内容翻译成英文，写进 `notes_en.txt`。**
+
+翻译是模型自己的活，工具只负责读写。这条链路必然是多轮的：读 → 模型翻译 → 写 → 收尾。第二部分那个"只跑两轮"的写法在这里走不通，加个循环。
+
+复用第二部分定义的 `chat()`，只把工具声明换成 `box.describe()`。
 """)
 
 code("""
-from step2_parse import SAMPLES, naive_parse, tolerant_parse
+SYSTEM4 = '''你要用工具完成任务。可用工具：
 
-rows = []
-for label, text in SAMPLES.items():
-    try:
-        naive = repr(naive_parse(text))
-    except Exception as e:
-        naive = f"抛 {type(e).__name__}"
-    rows.append({"样本": label, "naive": naive[:34], "宽松": repr(tolerant_parse(text))[:46]})
-pd.DataFrame(rows)
-""")
+''' + box.describe() + '''
 
-md("""
-被截断那条：宽松解析器捞回了工具名和 `path`，`content` 是半句诗。解析成功不等于参数完整。
-""")
+调用格式：只输出一个 tool 代码块，不要输出别的文字
+```tool
+{"name": "工具名", "arguments": {"参数": "值"}}
+```
+工具结果会以「工具结果：...」的形式回给你。任务完成时直接回答。'''
 
-code("""
-print(tolerant_parse(SAMPLES["被截断"]))
-print("只说不做 ->", tolerant_parse(SAMPLES["只说不做"]))
-print("JSON 的 limit:", repr(tolerant_parse(SAMPLES["数字参数"])["arguments"]["limit"]))
-""")
 
-# ── 第 4 节 ──
-md("""
-## 四、三种格式
+def run(task, max_steps=6):
+    messages = [{"role": "system", "content": SYSTEM4},
+                {"role": "user", "content": task}]
+    for step in range(1, max_steps + 1):
+        content = chat(messages)
+        messages.append({"role": "assistant", "content": content})
+        m = re.search(r"```tool\\s*(.*?)\\s*```", content, re.S)
+        if not m:
+            return content.strip(), messages               # 没有工具块 = 结束
+        try:
+            call = json.loads(m.group(1))
+        except json.JSONDecodeError:
+            return content.strip(), messages               # 坏 JSON 也当答案
+        result = box.call(call.get("name"), call.get("arguments") or {})
+        messages.append({"role": "user", "content": f"工具结果：{result}"})
+    return "达到步数上限", messages
 
-同一条任务跑三种格式，看第一轮输出的形状。`run_task` 是 `step3_formats.py` 里的完整循环。
-""")
 
-code("""
-import importlib
-import step3_formats as s3
-
-s3 = importlib.reload(s3)
-task = "把「已完成」三个字写进 status.txt"
-for fmt in s3.FORMATS:
-    if os.path.exists("status.txt"):
-        os.remove("status.txt")
-    r = s3.run_task(fmt, task)
-    print(f"{fmt:6s} 首轮可解析={r['first_parse_ok']} 轮数={r['steps']} "
-          f"调用={[c['name'] for c in r['calls']]}")
-    print("       文件写出来了吗:", os.path.exists("status.txt"))
-""")
-
-# ── 第 5 节 ──
-md("""
-## 五、守格式
-
-### 只给声明，不给格式
+_, msgs = run("读 notes.txt，把内容翻译成英文，写进 notes_en.txt")
+trace(msgs)                      # 最后那条 assistant 就是答案
 """)
 
 code("""
-import importlib
-import step4_guard as s4
-
-s4 = importlib.reload(s4)
-shapes = s4.exp_a()
-print("两组各 5 次的分布见上面输出")
+print("─── 原始 notes.txt ───")
+print(open("notes.txt", encoding="utf-8").read())
+print("─── 写出 notes_en.txt ───")
+print(open("notes_en.txt", encoding="utf-8").read())
 """)
 
 md("""
-### few-shot 有没有用
+`[0]` 那行是折叠的：工具声明两千多字符，铺开会把屏幕占满。值得看的是后面——每一轮长两条，模型看到的永远是"自己上一轮说了什么 + 工具结果是什么"，工具真正跑起来的细节它一概不知道。
 
-同一个模型，同一条任务，不加示例和加两个示例各跑 3 次。把 `MODELS` 换成别的模型可以自己比。
-""")
+还有一个顺序值得注意：`[4]` 那条里，模型已经把整段英文原文写进了 `write_file` 的参数。翻译发生在它生成这条消息的时候，工具只负责把字节落盘——工具不是"替模型干活"，是给模型的手脚。
 
-code("""
-rows = []
-for shot in [0, 2]:
-    for _ in range(3):
-        content, finish = s4.chat(
-            [{"role": "system", "content": s4.build_system(s4.JSON_FMT, shot, "json")},
-             {"role": "user", "content": s4.TASK}],
-            max_tokens=700, temperature=0.2)
-        r = s4.check(content, "json")
-        rows.append({"示例数": shot, "finish": finish,
-                     "可解析": r["可解析"], "参数完整": r["参数完整"],
-                     "无多余正文": r["无多余正文"]})
-pd.DataFrame(rows)
-""")
+四段到这里闭环：
 
-md("""
-### 解析失败回灌
+1. 模型只会输出文本，工具得我们在本地执行
+2. 最小链路就是一个提示、一次调用、一次回灌
+3. 声明从签名生成，语义只能人写
+4. 多工具、多轮，就需要循环
 
-第一条故意给 25 token 的输出上限，制造截断。
-""")
-
-code("""
-log, call = s4.run_with_retry(s4.POEM_TASK)
-for item in log:
-    print(f"第 {item['尝试']} 次 finish={item['finish']} "
-          f"可解析={item['可解析']} 参数完整={item['参数完整']}")
-print("最终:", json.dumps(call, ensure_ascii=False)[:120])
-""")
-
-# ── 第 6 节 ──
-md("""
-## 六、工具变多与一次多个
-
-只跑每档各 1 次，完整的三次采样在 `python step5_many_tools.py`。
-""")
-
-code("""
-import importlib
-import step5_many_tools as s5
-
-s5 = importlib.reload(s5)
-rows = []
-for n in [2, 8, 16]:
-    system = s5.build_system(n)
-    content, pt, _ = s5.chat([{"role": "system", "content": system},
-                              {"role": "user", "content": "把字符串 hello 写进 hello.txt"}],
-                             max_tokens=400, temperature=0.2)
-    rows.append({"工具数": n, "选中": s5.chosen(content), "prompt_tokens": pt})
-pd.DataFrame(rows)
-""")
-
-md("""
-### 约定决定不了能不能一次输出多个块
-""")
-
-code("""
-s5.exp_parallel()
-""")
-
-md("""
-### 参数语义
-""")
-
-code("""
-s5.exp_param_semantics()
-""")
-
-# ── 第 8 节 ──
-md("""
-## 八、把一次变成多步
-
-`run()` 就是第 2 节的 `call_once` 加一个 `for`：有工具块就再调一轮，没有就结束。
-这一章只用它验证一下骨架能跑，循环的坑在第 3 篇。
-""")
-
-code("""
-print("任务：读 notes.txt 的预算，写进 budget.txt，再读回来确认")
-print("答案：", s1.run("读 notes.txt 里的预算，把这一行写进 budget.txt，然后读回来确认", verbose=True))
+第 4 段那个 `run()` 就是下一篇的全部内容。它现在只能跑顺路的任务——什么时候算结束、`max_steps` 给多少、`finish_reason` 是 `length` 时那一轮能不能用、模型编造工具结果怎么办、上下文每轮都在变长，这些都没处理。
 """)
 
 md("""
@@ -247,16 +259,28 @@ md("""
 
 ## 接下来
 
-- 第 1 篇：`../ch01-llm-api/article.md`
-- 番外（provider 封装）：`../aux01-provider/article.md`
+- 第 1 篇（LLM 调用本身）：`../ch01-llm-api/article.md`
+- 本篇正文（解析、三种格式、守格式、工具变多）：`./article.md`
 - 下一篇（循环与终止）：`../ch03-agent-loop/`
 """)
 
 nb.cells = cells
 print("执行 notebook ...")
-client = NotebookClient(nb, timeout=900, kernel_name="python3",
-                        resources={"metadata": {"path": str(CH)}})
-client.execute()
+import copy
+import time
+
+for attempt in range(1, 4):
+    nb.cells = copy.deepcopy(cells)          # 每次重来都从干净的 cell 开始
+    try:
+        client = NotebookClient(nb, timeout=900, kernel_name="python3",
+                                resources={"metadata": {"path": str(CH)}})
+        client.execute()
+        break
+    except Exception as e:                   # 网络抽风会让某个 cell 报错，整体重来
+        print(f"[第 {attempt} 次执行失败] {type(e).__name__}: {str(e)[:200]}")
+        if attempt == 3:
+            raise
+        time.sleep(10)
 
 out = CH / "notebook.ipynb"
 nbf.write(nb, str(out))

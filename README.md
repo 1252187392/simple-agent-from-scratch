@@ -82,7 +82,7 @@ pip install -r ../requirements.txt
 jupyter lab
 ```
 
-notebook 的逻辑全部 `import` 自 `./code/`，里面只有调用和展示，改参数重跑得到的就是新数据。
+notebook 的逻辑大部分 `import` 自 `./code/`，里面只有调用和展示，改参数重跑得到的就是新数据。第 2 篇例外：它的第二段是自包含的，一个 cell 里放完整的一条链路，方便先看清结构再拆模块。
 
 ## 环境
 
