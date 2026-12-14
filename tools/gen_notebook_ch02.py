@@ -4,7 +4,7 @@ from pathlib import Path
 import nbformat as nbf
 from nbclient import NotebookClient
 
-ROOT = Path.home() / "agent-from-scratch"
+ROOT = Path(__file__).resolve().parent.parent   # 仓库根，换机器也能跑
 CH = ROOT / "published" / "ch02-local-toolcall"
 
 nb = nbf.v4.new_notebook()
@@ -57,10 +57,12 @@ print("答案：", s1.call_once("notes.txt 第一行写了什么"))
 """)
 
 md("""
-### 写文件时，模型会想再读一次
+### 写文件时，模型有时会想再读一次
 
-这一次它写成功了，但第 2 轮又想读回来确认。这一章的客户端只支持一次调用，
-所以只能把它的下一个工具块当答案返回，`call_once` 会打一行提示。
+写完之后它可能不放心，再发一个 `read_file` 想核对。这一章的客户端只支持一次调用，
+遇到这种情况只能把那个工具块当答案返回，`call_once` 会打一行提示。
+
+下面这次运行模型直接给了结论，没走那条路——同一份代码，换个时间跑就可能看见。
 """)
 
 code("""

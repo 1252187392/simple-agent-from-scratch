@@ -3,7 +3,7 @@ from pathlib import Path
 import nbformat as nbf
 from nbclient import NotebookClient
 
-ROOT = Path.home() / "agent-from-scratch"
+ROOT = Path(__file__).resolve().parent.parent   # 仓库根，换机器也能跑
 NB_DIR = ROOT / "published" / "ch01-llm-api"
 NB_DIR.mkdir(parents=True, exist_ok=True)
 
