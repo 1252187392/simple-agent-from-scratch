@@ -182,11 +182,50 @@ print(box.describe())
 """)
 
 md("""
-名字、参数、类型、哪些必填，全从签名推出来。人只写两样东西：函数第一行 docstring 当描述，`params` 里那几句说清语义。
+声明不是我写的，是推出来的。逐条对一下：
 
-分界在这里：签名给得出结构，给不出语义。`limit: int` 能推成 `"type": "integer"`，但「传 0 表示不限」推不出来，只能人写。这句话恰恰是模型最容易搞错的地方，参数说明没写清、任务又说「返回全部命中」，它会自己拍一个 `limit: 1000`。
+| 声明里的字段 | 从哪来 |
+|---|---|
+| `name` | 函数名 |
+| `description` | docstring 第一行 |
+| `properties.path.type` | 注解 `str` 折成 `string` |
+| `properties.path.description` | `params` 里人写的那句 |
+| `required` | 没有默认值的参数 |
 
-`Tool` 和 `ToolBox` 一共六十行，在 `code/tool.py`。`describe()` 生成声明文本，`call()` 按名字分发。找不到工具、函数内部报错，都返回文本而不是抛异常，因为报错也是要回灌给模型的结果。
+`limit` 没进 `required`，因为它有默认值。`additionalProperties: false` 是给模型的硬约束：不许自己加参数。真加了，`call()` 那边会直接 `TypeError`。签名是唯一的来源，验证一下。
+""")
+
+code("""
+import inspect
+
+t = box.tools["read_file"]
+for p in t.signature.parameters.values():
+    kind = "必填" if p.default is inspect._empty else f"默认 {p.default}"
+    print(f"{p.name:10} {p.annotation.__name__:8} {kind}")
+""")
+
+md("""
+四种基础类型能对上 `string / integer / number / boolean`，其余注解一律退化成 `string`，这是 `TYPES.get` 的兜底。要传列表、字典或者嵌套对象，这套映射就不够了，得写完整的 JSON Schema——`{"type": "array", "items": {"type": "string"}}` 这种结构推不出来。
+
+两个类的分工是分开的。`Tool` 只管一件事：把函数和那两句人写的语义折成模型要的字典。`ToolBox` 管两件事，`describe()` 把每个 `Tool.schema` 拼成一段文本，`call()` 按名字分发。
+
+分发这一步有三条路，跑一遍看结果。
+""")
+
+code("""
+print(box.call("read_file", {"path": "notes.txt"}))
+print(box.call("read_file", {"path": "不存在的文件.txt"}))
+print(box.call("read_lines", {"path": "notes.txt"}))
+""")
+
+md("""
+三条路返回的都是字符串，没有一条往上抛：
+
+- 正常，函数返回什么给什么，超过 2000 字符截断。不截的话，一个 5 MB 的文件会把上下文一口气撑爆。
+- 文件不存在，函数抛 `FileNotFoundError`，被 `call()` 兜住，变成「工具执行出错：FileNotFoundError: …」。
+- 工具名写错，返回「没有这个工具：read_lines（可用：read_file, write_file）」，顺手把可用清单给它。
+
+第三条最反直觉。异常抛出去，循环就断了；而错误信息本身是模型下一步最需要的输入。模型拿到「没有这个工具」会自己改用 `read_file`，拿到 `FileNotFoundError` 会换个路径再试。这条规矩后面每一篇都成立：工具永远返回文本，不向上抛。
 
 声明有了，但第二段留下的另一个限制还在：只有两轮。
 """)
