@@ -134,7 +134,6 @@ def show(messages, since=0, title=""):
           + (f"，只展开新增的 {len(messages) - since} 条" if since else ""))
     for i, m in enumerate(messages):
         role, content = m["role"], m["content"] or ""
-        first = (content.splitlines() or [""])[0]
         if i < since:                                  # 前面的轮次，折叠成一行
             if role == "system":
                 print(f"   [{i}] {role:<9} {len(content)} 字符 · 已折叠")
@@ -147,9 +146,14 @@ def show(messages, since=0, title=""):
         if role == "system":                           # schema 太长，不铺开
             print(f"{prefix}{len(content)} 字符 · 已折叠（工具声明 + 格式约定）")
             continue
+        lines = content.splitlines() or [""]
+        while len(lines) > 1 and not lines[0].strip():  # 开头空行会把首行顶成空白
+            lines.pop(0)
+        while len(lines) > 1 and not lines[-1].strip():
+            lines.pop()
         mark = "   ← 回灌（role 是 user）" if content.startswith("工具结果：") else ""
-        print(f"{prefix}{first}{mark}")
-        for line in (content.splitlines() or [""])[1:]:
+        print(f"{prefix}{lines[0]}{mark}")
+        for line in lines[1:]:
             print(" " * len(prefix) + line)
 
 
