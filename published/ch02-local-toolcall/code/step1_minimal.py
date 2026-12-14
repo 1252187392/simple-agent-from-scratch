@@ -125,17 +125,44 @@ def parse_final(text):
     return m.group(1).strip() if m else text.strip()
 
 
+# ── 打印：模型看到的只有 messages，所以就把 messages 打出来 ──
+def show(messages, since=0, title=""):
+    """按数组顺序打印 messages。since 之前的只占一行，多步循环时用。"""
+    if title:
+        print(f"── {title} ──")
+    print(f"   messages {len(messages)} 条"
+          + (f"，只展开新增的 {len(messages) - since} 条" if since else ""))
+    for i, m in enumerate(messages):
+        role, content = m["role"], m["content"] or ""
+        first = (content.splitlines() or [""])[0]
+        if i < since:                                  # 前面的轮次，折叠成一行
+            if role == "system":
+                print(f"   [{i}] {role:<9} {len(content)} 字符 · 已折叠")
+            else:
+                one = content.replace("\n", " ⏎ ")
+                print(f"   [{i}] {role:<9} "
+                      + (one if len(one) <= 26 else one[:26] + "…"))
+            continue
+        prefix = f"   [{i}] {role:<9} "
+        if role == "system":                           # schema 太长，不铺开
+            print(f"{prefix}{len(content)} 字符 · 已折叠（工具声明 + 格式约定）")
+            continue
+        mark = "   ← 回灌（role 是 user）" if content.startswith("工具结果：") else ""
+        print(f"{prefix}{first}{mark}")
+        for line in (content.splitlines() or [""])[1:]:
+            print(" " * len(prefix) + line)
+
+
 # ── 一次调用：模型要工具 → 执行 → 结果回灌 → 模型给答案 ────
 def call_once(task, verbose=True):
     """只跑一次工具调用，最多两轮对话。"""
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": task}]
+    if verbose:
+        show(messages, title="第 1 轮 · 发给模型的 messages")
 
     content = chat(messages, max_tokens=800, temperature=0.2)     # 第 1 轮
     messages.append({"role": "assistant", "content": content})
-    if verbose:
-        print(f"[第 1 轮] 模型输出：\n{content}")
-
     call = parse_call(content)
     if call is None:                       # 没要工具，直接就是答案
         return parse_final(content)
@@ -147,16 +174,24 @@ def call_once(task, verbose=True):
         result = f"工具执行出错：{e}"        # 报错也要回灌，别往下抛
 
     result = str(result)[:2000]
-    if verbose:
-        print(f"[执行] {call['name']}({call['arguments']}) -> {result[:200]!r}")
+    if verbose:                            # 客户端做的事，模型看不见
+        print(f"   客户端：执行 {call['name']}({call['arguments']})")
+        shown = result if len(result) <= 120 else result[:120] + "…"
+        print(f"            → {shown!r}"
+              + (f"（共 {len(result)} 字符）" if len(result) > 120 else ""))
 
     messages.append({"role": "user", "content": f"工具结果：{result}"})   # 回灌
-    content = chat(messages, max_tokens=800, temperature=0.2)     # 第 2 轮
     if verbose:
-        print(f"[第 2 轮] 模型输出：\n{content}")
+        show(messages, since=len(messages) - 2,
+             title="第 2 轮 · 发给模型的 messages")
+
+    content = chat(messages, max_tokens=800, temperature=0.2)     # 第 2 轮
+    if verbose:                            # 这一轮没有再发请求，直接返回
+        print("   响应（没进 messages，函数在这就返回了）：")
+        for line in (content.strip().splitlines() or [""]):
+            print("      " + line)
         if parse_call(content):
-            print("[注意] 第 2 轮里还有工具块，模型想接着调。"
-                  "这一章的客户端只支持一次调用，只能把原文当答案返回。")
+            print("   ↑ 还是工具块：客户端给不了第二次执行，只能原样当答案返回")
     return parse_final(content)
 
 

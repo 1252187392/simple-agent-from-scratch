@@ -1,4 +1,4 @@
-"""校验 published/articles 下的 markdown 结构。
+"""校验 published 下各章 article.md 的结构。
 
 用法: python tools/check_md.py
 """
@@ -10,28 +10,55 @@ ROOT = Path(__file__).resolve().parent.parent
 # 每章一个目录，文章统一叫 article.md
 ARTICLES = ROOT / "published"
 
+FENCE = re.compile(r"^(`{3,})\s*([^\s`]*)\s*$")   # ```lang / ````text / ```
+
+
+def scan_fences(lines):
+    """返回 (外层围栏行号列表, 未闭合的起始行号或 None)。
+
+    围栏长度要配对：````text 里可以再写 ```tool，四个反引号那个才是外壳。
+    """
+    outer, open_at, open_len = [], None, 0
+    for i, l in enumerate(lines):
+        m = FENCE.match(l.strip())
+        if open_at is None:
+            if m:
+                open_at, open_len = i, len(m.group(1))
+                outer.append(i)
+        elif m and len(m.group(1)) >= open_len:
+            open_at, open_len = None, 0
+    return outer, open_at
+
 
 def check(path: Path) -> list[str]:
     lines = path.read_text(encoding="utf-8").splitlines()
     issues = []
 
-    fences = [i for i, l in enumerate(lines) if l.strip().startswith("```")]
-    if len(fences) % 2:
-        issues.append(f"代码块未闭合（``` 出现 {len(fences)} 次）")
+    outer, unclosed = scan_fences(lines)
+    if unclosed is not None:
+        issues.append(f"第 {unclosed+1} 行代码块未闭合")
+
+    fence_lines = set(outer)
+    inside = set()
+    open_at, open_len = None, 0
+    for i, l in enumerate(lines):
+        m = FENCE.match(l.strip())
+        if open_at is None:
+            if m:
+                open_at, open_len = i, len(m.group(1))
+        else:
+            inside.add(i)
+            if m and len(m.group(1)) >= open_len:
+                open_at, open_len = None, 0
+    inside -= fence_lines                     # 围栏行本身不算正文
 
     for i, l in enumerate(lines):
+        if i in inside or i in fence_lines:
+            continue
         if l.strip().startswith("|") and i > 0:
             prev = lines[i - 1].strip()
             if prev and not prev.startswith("|"):
                 issues.append(f"第 {i+1} 行表格前无空行")
-
-    in_code = False
-    for i, l in enumerate(lines):
-        if l.strip().startswith("```"):
-            in_code = not in_code
-            continue
-        if in_code:
-            continue
         if l.strip() in ("---", "===") and i > 0:
             prev = lines[i - 1].strip()
             if prev and not prev.startswith(("|", "#", "-", ">", "```")):

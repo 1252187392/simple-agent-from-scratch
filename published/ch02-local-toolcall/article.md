@@ -232,9 +232,11 @@ def parse_final(text):
 一次调用只有两轮对话，不需要循环：
 
 ```python
-def call_once(task):
+def call_once(task, verbose=True):
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": task}]
+    if verbose:
+        show(messages, title="第 1 轮 · 发给模型的 messages")
 
     content = chat(messages, max_tokens=800, temperature=0.2)     # 第 1 轮
     messages.append({"role": "assistant", "content": content})
@@ -249,37 +251,86 @@ def call_once(task):
         result = f"工具执行出错：{e}"        # 报错也要回灌，别往下抛
 
     messages.append({"role": "user", "content": f"工具结果：{result}"})   # 回灌
+    if verbose:
+        show(messages, since=len(messages) - 2,      # 前两条打过了，只展开新增的
+             title="第 2 轮 · 发给模型的 messages")
+
     content = chat(messages, max_tokens=800, temperature=0.2)     # 第 2 轮
     return parse_final(content)
 ```
 
+`show()` 只是个打印函数，不参与逻辑，但它是这章最好用的读代码工具：
+
+```python
+def show(messages, since=0, title=""):
+    """按数组顺序打印 messages。since 之前的只占一行，多步循环时用。"""
+    if title:
+        print(f"── {title} ──")
+    print(f"   messages {len(messages)} 条"
+          + (f"，只展开新增的 {len(messages) - since} 条" if since else ""))
+    for i, m in enumerate(messages):
+        role, content = m["role"], m["content"] or ""
+        first = (content.splitlines() or [""])[0]
+        if i < since:                                  # 前面的轮次，折叠成一行
+            if role == "system":
+                print(f"   [{i}] {role:<9} {len(content)} 字符 · 已折叠")
+            else:
+                one = content.replace("\n", " ⏎ ")
+                print(f"   [{i}] {role:<9} " + (one if len(one) <= 26 else one[:26] + "…"))
+            continue
+        prefix = f"   [{i}] {role:<9} "
+        if role == "system":                           # schema 太长，不铺开
+            print(f"{prefix}{len(content)} 字符 · 已折叠（工具声明 + 格式约定）")
+            continue
+        mark = "   ← 回灌（role 是 user）" if content.startswith("工具结果：") else ""
+        print(f"{prefix}{first}{mark}")
+        for line in (content.splitlines() or [""])[1:]:
+            print(" " * len(prefix) + line)
+```
+
+为什么不干脆把模型的输出原样打出来？因为这一章后面要讲的几件事——"工具结果走的是 user 通道"、"第 2 轮里模型为什么还想接着调"、"报错也算结果"——全都是 `messages` 这个数组的性质，不是某一句输出的性质。打输出只能看一句话，打数组能看见整段对话长成什么样。system 那一行有 1291 个字符（工具 schema 全在里面），铺开会把屏幕占满，所以只留长度。
+
 跑起来是这样。模型要读文件：
 
-```text
+````text
 ======================================================================
 任务： notes.txt 第一行写了什么
-[第 1 轮] 模型输出：
-```
-{"name": "read_file", "arguments": {"path": "notes.txt", "limit": 2000}}
-```
-[执行] read_file({'path': 'notes.txt', 'limit': 2000}) -> '项目：agent-from-scratch\n预算：128 元\n已用：96 元\n剩余：32 元\n'
-[第 2 轮] 模型输出：
-notes.txt 的第一行是：
-
-**项目：agent-from-scratch**
-
-```
-notes.txt 第一行：项目：agent-from-scratch
-```
+── 第 1 轮 · 发给模型的 messages ──
+   messages 2 条
+   [0] system    1291 字符 · 已折叠（工具声明 + 格式约定）
+   [1] user      notes.txt 第一行写了什么
+   客户端：执行 read_file({'path': 'notes.txt', 'limit': 2000})
+            → '项目：agent-from-scratch\n预算：128 元\n已用：96 元\n剩余：32 元\n'
+── 第 2 轮 · 发给模型的 messages ──
+   messages 4 条，只展开新增的 2 条
+   [0] system    1291 字符 · 已折叠
+   [1] user      notes.txt 第一行写了什么
+   [2] assistant ```tool
+                 {"name": "read_file", "arguments": {"path": "notes.txt", "limit": 2000}}
+                 ```
+   [3] user      工具结果：项目：agent-from-scratch   ← 回灌（role 是 user）
+                 预算：128 元
+                 已用：96 元
+                 剩余：32 元
+   响应（没进 messages，函数在这就返回了）：
+      notes.txt 的第一行是：
+      
+      **项目：agent-from-scratch**
+      
+      ```final
+      notes.txt 第一行：项目：agent-from-scratch
+      ```
 
 最终答案： notes.txt 第一行：项目：agent-from-scratch
-```
+````
+
+两轮之间那行 `客户端：执行 …` 是模型看不见的部分：工具是你在本地跑的，模型只能等到下一条 `user` 消息才知道结果。这也是为什么第 1 轮的回答会出现在 [2]（它被追加进历史，随下一轮发出去），而最后一轮的回答只能单独打——后面没有请求可发了。
 
 三处值得记下来。
 
-第一，工具结果是以 `user` 身份回灌的，紧跟在那条带工具块的 assistant 消息后面。没有 `tool` 角色可用，模型看到的只是一段新的话，位置错了它会以为这是另一个人的插话。
+第一，看 [3]：工具结果是以 `user` 身份回灌的，紧跟在那条带工具块的 assistant 消息后面。没有 `tool` 角色可用，模型看到的只是一段新的话，位置错了它会以为这是另一个人的插话。
 
-第二，第 2 轮的输出里，`final` 块前面还有一句正文和加粗的答案。`parse_final` 靠围栏取内容，正文被忽略；如果没有 `final` 块，就退回整段文本。模型不总是严格只输出一个块。
+第二，最后那段响应里，`final` 块前面还有一句正文和加粗的答案。`parse_final` 靠围栏取内容，正文被忽略；如果没有 `final` 块，就退回整段文本。模型不总是严格只输出一个块。
 
 第三，`limit` 传的是整数 `2000`，来自 schema 里的 `"type": "integer"`，不是字符串。
 
@@ -287,51 +338,70 @@ notes.txt 第一行：项目：agent-from-scratch
 
 同一个函数，任务换成写：
 
-```text
+````text
 ======================================================================
 任务： 把「已完成」三个字写进 status.txt
-[第 1 轮] 模型输出：
-```
-{"name": "write_file", "arguments": {"path": "status.txt", "content": "已完成"}}
-```
-[执行] write_file({'path': 'status.txt', 'content': '已完成'}) -> '已写入 3 个字符到 status.txt'
-[第 2 轮] 模型输出：
-```
-{"name": "read_file", "arguments": {"path": "status.txt"}}
-````
-[注意] 第 2 轮里还有工具块，模型想接着调。这一章的客户端只支持一次调用，只能把原文当答案返回。
+── 第 1 轮 · 发给模型的 messages ──
+   messages 2 条
+   [0] system    1291 字符 · 已折叠（工具声明 + 格式约定）
+   [1] user      把「已完成」三个字写进 status.txt
+   客户端：执行 write_file({'path': 'status.txt', 'content': '已完成'})
+            → '已写入 3 个字符到 status.txt'
+── 第 2 轮 · 发给模型的 messages ──
+   messages 4 条，只展开新增的 2 条
+   [0] system    1291 字符 · 已折叠
+   [1] user      把「已完成」三个字写进 status.txt
+   [2] assistant ```tool
+                 {"name": "write_file", "arguments": {"path": "status.txt", "content": "已完成"}}
+                 ```
+   [3] user      工具结果：已写入 3 个字符到 status.txt   ← 回灌（role 是 user）
+   响应（没进 messages，函数在这就返回了）：
+      ```tool
+      {"name": "read_file", "arguments": {"path": "status.txt"}}
+      ```
+   ↑ 还是工具块：客户端给不了第二次执行，只能原样当答案返回
 
 最终答案： ```tool
 {"name": "read_file", "arguments": {"path": "status.txt"}}
-````
 ```
+````
 
-文件写成功了，模型想再读回来确认一遍。这一章只支持一次调用，所以第 2 轮里的工具块没有执行，原样当成了"答案"返回。这不是模型的问题，是客户端的限制：**一次调用只够走一个来回**。
+文件写成功了，模型想再读回来确认一遍。数组到 [3] 就结束了，函数返回，最后那条响应没有下一次请求可发。所以那个工具块没有执行，原样当成了"答案"返回。这不是模型的问题，是客户端的限制：**一次调用只够走一个来回**。
 
 ### 报错也是结果
 
 再换一个不存在的文件：
 
-```
+````text
 ======================================================================
 任务： 读 README.md 的第一行（文件不存在）
-[第 1 轮] 模型输出：
-```tool
-{"name": "read_file", "arguments": {"path": "README.md", "limit": 200}}
-```
-[执行] read_file({'path': 'README.md', 'limit': 200}) -> "工具执行出错：[Errno 2] No such file or directory: 'README.md'"
-[第 2 轮] 模型输出：
-```tool
-{"name": "read_file", "arguments": {"path": "readme.md", "limit": 200}}
-```
-[注意] 第 2 轮里还有工具块，模型想接着调。这一章的客户端只支持一次调用，只能把原文当答案返回。
-```
+── 第 1 轮 · 发给模型的 messages ──
+   messages 2 条
+   [0] system    1291 字符 · 已折叠（工具声明 + 格式约定）
+   [1] user      读 README.md 的第一行，告诉我写了什么
+   客户端：执行 read_file({'path': 'README.md', 'limit': 200})
+            → "工具执行出错：[Errno 2] No such file or directory: 'README.md'"
+── 第 2 轮 · 发给模型的 messages ──
+   messages 4 条，只展开新增的 2 条
+   [0] system    1291 字符 · 已折叠
+   [1] user      读 README.md 的第一行，告诉我写了什么
+   [2] assistant ```tool
+                 {"name": "read_file", "arguments": {"path": "README.md", "limit": 200}}
+                 ```
+   [3] user      工具结果：工具执行出错：[Errno 2] No such file or directory: 'README.md'   ← 回灌（role 是 user）
+   响应（没进 messages，函数在这就返回了）：
+      ```tool
+      {"name": "read_file", "arguments": {"path": "readme.md", "limit": 200}}
+      ```
+   ↑ 还是工具块：客户端给不了第二次执行，只能原样当答案返回
+````
 
-模型拿到错误文本后换了小写再试一次。这一步需要另一个来回，而这一章的客户端给不了。
+看 [3]：错误文本被当成了普通消息回灌，和一个成功的读取结果没有区别。模型拿到它就改了大小写再试一次。
 
-三件事在两次运行里都出现了：模型会主动验证自己的写入，会在失败后换参数重试，而这两件事都需要"再做一轮"。第 8 节把这一点补上。
+这一步也需要另一个来回，而这一章的客户端给不了。
 
-```
+三件事在三次运行里都出现了：模型会主动验证自己的写入，会在失败后换参数重试，而这两件事都需要"再做一轮"。第 8 节把这一点补上。
+
 ---
 
 ## 三、解析：JSON 块怎么抠出来
