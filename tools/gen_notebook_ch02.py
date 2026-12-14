@@ -287,19 +287,28 @@ md("""
 
 任务：读 `notes.txt`，把内容翻译成英文，写进 `notes_en.txt`。翻译是模型自己的活，工具只管读写。读、翻、写、收尾，必然来回几次，只跑两轮的写法在这里走不通。
 
-复用第二段定义的 `chat()`，把工具声明换成 `box.describe()`。
+复用第二段定义的 `chat()`，把工具声明换成 `box.describe()`。schema 只说清有哪些工具，没说怎么调用——调用格式仍然得在 prompt 里写死，只是这次写明「别用 XML、DSML 这类标记」。
 """)
 
 code("""
-SYSTEM4 = '''你要用工具完成任务。可用工具：
+SYSTEM4 = '''你要用工具完成任务。
 
-''' + box.describe() + '''
+要调用工具时，只输出一个 tool 代码块，别的什么都不要写：
 
-调用格式：只输出一个 tool 代码块，不要输出别的文字
 ```tool
-{"name": "工具名", "arguments": {"参数": "值"}}
+{"name": "工具名", "arguments": {"参数名": "参数值"}}
 ```
-工具结果会以「工具结果：...」的形式回给你。任务完成时直接回答。'''
+
+例如读文件：
+
+```tool
+{"name": "read_file", "arguments": {"path": "notes.txt"}}
+```
+
+不要输出 XML、DSML、<|...|> 这类标记。工具结果会以「工具结果：...」的形式回给你；任务完成时直接回答，不再输出代码块。
+
+可用工具：
+''' + box.describe()
 
 
 def run(task, max_steps=6):
@@ -310,11 +319,15 @@ def run(task, max_steps=6):
         messages.append({"role": "assistant", "content": content})
         m = re.search(r"```tool\\s*(.*?)\\s*```", content, re.S)
         if not m:
-            return content.strip(), messages               # 没有工具块 = 结束
+            if re.search(r"DSML|<\\|", content):        # 模型切回了它训练时的原生格式
+                messages.append({"role": "user",
+                                 "content": "格式不对。只输出 ```tool 代码块，不要用其它标记。"})
+                continue
+            return content.strip(), messages             # 没有工具块 = 结束
         try:
             call = json.loads(m.group(1))
         except json.JSONDecodeError:
-            return content.strip(), messages               # 坏 JSON 也当答案
+            return content.strip(), messages             # 坏 JSON 也当答案
         result = box.call(call.get("name"), call.get("arguments") or {})
         messages.append({"role": "user", "content": f"工具结果：{result}"})
     return "达到步数上限", messages
@@ -335,6 +348,8 @@ md("""
 `[0]` 那行折叠了，工具声明一千多字符，铺开会占满屏幕。值得看的是后面：每一轮长两条，模型看到的永远是「自己上一轮说了什么 + 工具结果是什么」。工具真正怎么跑的，它一概不知道。
 
 还有一处顺序值得注意。`[4]` 那条里，模型已经把整段英文写进了 `write_file` 的参数。翻译发生在它生成这条消息的时候，工具只负责把字节落盘。
+
+`run()` 里那个 `DSML` 判断不是防患于未然：模型见过太多 tools 声明，偶尔会切回它训练时用的原生格式（`<|DSML| calls>`），正则一格都匹配不上。这时如果直接把内容当答案返回，你拿到手的是一段没人能读的标记，循环还「成功」结束了。所以解析失败也回灌一句「格式不对」，让它重发。这一轮它守规矩，没触发。
 
 四段串起来：
 
