@@ -81,7 +81,9 @@ def step_parts(st, i, y):
                      f'font-family="{MONO}">{st["code"]}</text>')
         return s, y + box_h + 34
 
-    a, b = (MODEL_X, CLIENT_X) if kind == "to_client" else (CLIENT_X, MODEL_X)
+    # to_model：进程发出的 system / user（含回灌结果），箭头指向模型
+    # to_client：模型发出的 assistant，箭头指回进程
+    a, b = (CLIENT_X, MODEL_X) if kind == "to_model" else (MODEL_X, CLIENT_X)
     s.append(f'<line x1="{a}" y1="{y}" x2="{b}" y2="{y}" stroke="{INK}" '
              f'stroke-width="1.5" marker-end="url(#arw)"/>')
     s.append(f'<circle cx="{a}" cy="{y}" r="12" fill="{ACCENT}"/>')
@@ -175,27 +177,27 @@ def make(name, steps, title, subtitle, height):
 
 
 ONE = [
-    {"dir": "to_client", "label": ["system：工具声明", "user：notes.txt 第一行写了什么？"], "gap": 92},
-    {"dir": "to_model", "label": ["assistant：一段纯文本，没有任何东西被执行"],
+    {"dir": "to_model", "label": ["system：工具声明", "user：notes.txt 第一行写了什么？"], "gap": 92},
+    {"dir": "to_client", "label": ["assistant：一段纯文本，没有任何东西被执行"],
      "code": '```tool {"name":"read_file","arguments":{"path":"notes.txt"}} ```', "gap": 96},
     {"dir": "self", "label": ["从那段文本里抠出 JSON，拿到 name 和 arguments",
                               "在本地调 read_file(path=\"notes.txt\")",
                               "把返回值拼成一条新消息"],
      "code": 'content = f"工具结果：{result}"'},
-    {"dir": "to_client", "label": ["user：工具结果：项目：agent-from-scratch / 预算：128 元 …"],
+    {"dir": "to_model", "label": ["user：工具结果：项目：agent-from-scratch / 预算：128 元 …"],
      "code": "role 还是 user，不是 tool", "gap": 92},
-    {"dir": "to_model", "label": ["assistant：第一行是「项目：agent-from-scratch」"]},
+    {"dir": "to_client", "label": ["assistant：第一行是「项目：agent-from-scratch」"]},
 ]
 
 TWO = [
-    {"dir": "to_client", "label": ["user：读 notes.txt，翻成英文，写进 notes_en.txt"], "gap": 92},
-    {"dir": "to_model", "label": ["assistant：先读文件"],
+    {"dir": "to_model", "label": ["user：读 notes.txt，翻成英文，写进 notes_en.txt"], "gap": 92},
+    {"dir": "to_client", "label": ["assistant：先读文件"],
      "code": '```tool {"name":"read_file","arguments":{"path":"notes.txt"}} ```', "gap": 96},
-    {"dir": "to_client", "label": ["user：工具结果：项目：agent-from-scratch …"], "gap": 92},
-    {"dir": "to_model", "label": ["assistant：译文已经在参数里，只差落盘"],
+    {"dir": "to_model", "label": ["user：工具结果：项目：agent-from-scratch …"], "gap": 92},
+    {"dir": "to_client", "label": ["assistant：译文已经在参数里，只差落盘"],
      "code": '```tool {"name":"write_file","arguments":{"path":"notes_en.txt",…}} ```', "gap": 96},
-    {"dir": "to_client", "label": ["user：工具结果：已写入 78 个字符到 notes_en.txt"], "gap": 92},
-    {"dir": "to_model", "label": ["assistant：已完成（这一轮没有 tool 块，循环停）"]},
+    {"dir": "to_model", "label": ["user：工具结果：已写入 78 个字符到 notes_en.txt"], "gap": 92},
+    {"dir": "to_client", "label": ["assistant：已完成（这一轮没有 tool 块，循环停）"]},
 ]
 
 if __name__ == "__main__":
