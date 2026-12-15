@@ -29,7 +29,9 @@ class Tool:
                     "type": "object",
                     "properties": {
                         p.name: {
-                            "type": TYPES.get(p.annotation, "string"),
+                            "type": (TYPES.get(p.annotation)
+                                     or TYPES.get(type(p.default))
+                                     or "string"),
                             "description": self.params.get(p.name, ""),
                         }
                         for p in self.signature.parameters.values()
