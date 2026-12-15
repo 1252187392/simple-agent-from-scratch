@@ -204,4 +204,100 @@ if __name__ == "__main__":
          "模型全程只读文本、只写文本。框里那三件事是我们在本地干的。", 700)
     make("fig2-two-tools", TWO, "两个工具，三个来回",
          "每轮 messages 长两条。直到某一轮不再出现 tool 块，循环才停。", 800)
+    make_fig3()
     shutil.rmtree(TMP, ignore_errors=True)
+
+
+# ── 第三张图：函数 → Tool → ToolBox → LLM，各管一段 ─────────────────
+F3_W, F3_H = 1240, 790
+
+
+def f3_text(x, y, s, size=13, fill=INK, weight=None, anchor="start", mono=False):
+    fam = f' font-family="{MONO}"' if mono else ""
+    wt = f' font-weight="{weight}"' if weight else ""
+    return (f'<text x="{x}" y="{y}" font-size="{size}" fill="{fill}" '
+            f'text-anchor="{anchor}"{wt}{fam} xml:space="preserve">{s}</text>')
+
+
+def f3_box(x, y, w, h, title, lines, accent=False, fill="#ffffff"):
+    stroke = ACCENT if accent else LINE
+    s = [f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" '
+         f'fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>',
+         f3_text(x + 24, y + 34, title, size=16.5, weight="600")]
+    ty = y + 68
+    for ln, mono in lines:
+        s.append(f3_text(x + 24, ty, ln, size=12.5,
+                         fill=INK if mono else MUTED, mono=mono))
+        ty += 26 if mono else 24
+    return s
+
+
+def fig3_svg():
+    LX, LW = 60, 470
+    RX, RW = 800, 380
+    s = [f'<text x="{LM}" y="50" font-size="26" font-weight="600" fill="{INK}">'
+         f'函数、Tool、ToolBox、LLM 的关系</text>',
+         f'<text x="{LM}" y="80" font-size="15" fill="{MUTED}">'
+         f'左边是你的进程，右边是模型。中间那层把函数变成模型看得懂的文本，'
+         f'再把模型输出的文本变回一次函数调用。</text>']
+
+    # 普通函数
+    s += f3_box(LX, 120, LW, 170, "普通函数（2 个）", [
+        ('def read_file(path, limit=2000):', True),
+        ('    """读取文本文件的全部内容…"""', True),
+        ('def write_file(path, content):', True),
+        ('    """把文本写入文件，已存在会覆盖…"""', True),
+    ])
+    # 箭头：函数 → Tool
+    s += [f'<line x1="110" y1="294" x2="110" y2="342" stroke="{INK}" '
+          f'stroke-width="1.5" marker-end="url(#arw)"/>',
+          f3_text(136, 312, "Tool(read_file, params={...})", size=12.5, mono=True, fill=ACCENT),
+          f3_text(136, 334, "签名定参数，docstring 第一行当描述，参数含义人写", size=12.5, fill=MUTED)]
+    # Tool
+    s += f3_box(LX, 348, LW, 104, "Tool", [
+        ('一个工具 = 普通函数 + 一小段人写的语义', False),
+        ('.schema = {name, description, parameters, required}', True),
+    ])
+    # 箭头：Tool → ToolBox
+    s += [f'<line x1="110" y1="456" x2="110" y2="496" stroke="{INK}" '
+          f'stroke-width="1.5" marker-end="url(#arw)"/>',
+          f3_text(136, 482, "ToolBox(read_tool, write_tool)　装起来", size=12.5, mono=True, fill=ACCENT)]
+    # ToolBox
+    s += f3_box(LX, 502, LW, 186, "ToolBox", [
+        ('describe()  →  N 份 schema 拼成一段 JSON', True),
+        ('call(name, arguments)  →  按名字找 Tool', True),
+        ('        →  fn(**arguments)  →  字符串', True),
+    ], accent=True, fill="#f7f9fc")
+    # LLM
+    s += f3_box(RX, 470, RW, 240, "LLM", [
+        ('只读写文本，不知道 Tool 和 ToolBox', False),
+        ('system 里看到的是 describe() 的结果', False),
+        ('输出的是 {"name", "arguments"}', True),
+    ])
+    # 三条跨栏箭头
+    cx = (LX + LW + RX) // 2
+    arrows = [(556, "to_right", "describe() 的 JSON", "拼进 system"),
+              (620, "to_left", "assistant 的 tool 块", '{"name", "arguments"}'),
+              (684, "to_right", "call() 把结果拼成", "user 消息回传")]
+    for y, d, l1, l2 in arrows:
+        if d == "to_right":
+            x1, x2 = LX + LW, RX
+        else:
+            x1, x2 = RX, LX + LW
+        s.append(f'<line x1="{x1}" y1="{y}" x2="{x2}" y2="{y}" stroke="{INK}" '
+                 f'stroke-width="1.5" marker-end="url(#arw)"/>')
+        s.append(f3_text(cx, y - 14, l1, size=12.5, anchor="middle"))
+        s.append(f3_text(cx, y + 20, l2, size=12.5, anchor="middle", fill=MUTED))
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{F3_W}" height="{F3_H}" '
+            f'viewBox="0 0 {F3_W} {F3_H}" font-family="{FONT}">'
+            f'<rect width="{F3_W}" height="{F3_H}" fill="#ffffff"/>' + DEFS
+            + "\n".join(s) + "</svg>")
+
+
+def make_fig3():
+    TMP.mkdir(parents=True, exist_ok=True)
+    svg = fig3_svg()
+    (OUT / "fig3-tool-layers.svg").write_text(svg, encoding="utf-8")
+    shoot(svg, F3_H, OUT / "fig3-tool-layers.png")
+    print("fig3-tool-layers: png",
+          (OUT / "fig3-tool-layers.png").stat().st_size // 1024, "KB")

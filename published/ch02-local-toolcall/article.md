@@ -300,6 +300,10 @@ class ToolBox:
 
 `call()` 永远返回文本，不抛异常：找不到工具、函数内部报错，都变成一句话交回给模型。
 
+![函数、Tool、ToolBox、LLM 的关系](images/fig3-tool-layers.png)
+
+回到四样东西的关系：普通函数被 `Tool` 包一层，签名变成参数声明，docstring 变成工具描述；`ToolBox` 把 N 个工具的 schema 拼成一段文本交给 `describe()`，把模型输出的名字和参数交给 `call()`；模型那头从头到尾只收发字符串。
+
 ### 例子：两个工具
 
 补上 `write_file`，和上面的 `read_file` 一起装进 `ToolBox`：
