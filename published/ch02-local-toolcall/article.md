@@ -383,10 +383,6 @@ def run(task, max_steps=6):
         messages.append({"role": "assistant", "content": content})
         m = re.search(r"```tool\s*(.*?)\s*```", content, re.S)
         if not m:
-            if re.search(r"DSML|<\|\|", content):        # 模型切回了它训练时的原生格式
-                messages.append({"role": "user",
-                                 "content": "格式不对。只输出 ```tool 代码块，不要用其它标记。"})
-                continue
             return content.strip(), messages             # 没有工具块 = 结束
         try:
             call = json.loads(m.group(1))

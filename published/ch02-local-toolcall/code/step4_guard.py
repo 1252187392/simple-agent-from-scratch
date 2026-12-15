@@ -131,9 +131,7 @@ def exp_a(times=5):
             content, _ = chat([{"role": "system", "content": sys_prompt},
                                {"role": "user", "content": TASK}],
                               max_tokens=600, temperature=0.2)
-            if "DSML" in content:
-                shape = "原生特殊token（DSML）"
-            elif "<tool_call" in content:
+            if "<tool_call" in content:
                 shape = "<tool_call> 标签"
             elif "```tool" in content:
                 shape = "```tool 代码块"
