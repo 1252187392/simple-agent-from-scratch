@@ -10,7 +10,7 @@ published/                 最终产物，面向读者
     article.md             正文
     code/                  本章代码，自带 config.py，不跨章依赖
     notebook.ipynb         可执行演示（带真实输出）
-  ch02-local-toolcall/     第 2 篇：自己实现 function call（只讲一次调用）
+  ch02-local-toolcall/     第 2 篇：自己实现工具调用（只讲一次调用）
     article.md
     code/
     notebook.ipynb
@@ -46,7 +46,7 @@ scratch/                   一次性探测脚本（不提交）
 | 目录 | 标题 |
 |---|---|
 | `published/ch01-llm-api/` | LLM 调用需要知道的事儿 |
-| `published/ch02-local-toolcall/` | 不用 tools 参数，自己实现 function call |
+| `published/ch02-local-toolcall/` | 不用 tools 参数，自己实现工具调用 |
 | `published/ch03-agent-loop/` | 循环与终止（在建） |
 | `published/aux01-provider/` | 把两套 LLM 协议封装成一个 provider |
 
