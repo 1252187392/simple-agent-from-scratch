@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="790" viewBox="0 0 1240 790" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif"><rect width="1240" height="790" fill="#ffffff"/><defs><marker id="arw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#1f2328"/></marker></defs><text x="80" y="50" font-size="26" font-weight="600" fill="#1f2328">函数、Tool、ToolBox、LLM 的关系</text>
+<text x="80" y="80" font-size="15" fill="#6b7280">左边是你的进程，右边是模型。中间那层把函数变成模型看得懂的文本，再把模型输出的文本变回一次函数调用。</text>
+<rect x="60" y="120" width="470" height="170" rx="10" fill="#ffffff" stroke="#c9ced6" stroke-width="1.5"/>
+<text x="84" y="154" font-size="16.5" fill="#1f2328" text-anchor="start" font-weight="600" xml:space="preserve">普通函数（2 个）</text>
+<text x="84" y="188" font-size="12.5" fill="#1f2328" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace" xml:space="preserve">def read_file(path, limit=2000):</text>
+<text x="84" y="214" font-size="12.5" fill="#1f2328" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace" xml:space="preserve">    """读取文本文件的全部内容…"""</text>
+<text x="84" y="240" font-size="12.5" fill="#1f2328" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace" xml:space="preserve">def write_file(path, content):</text>
+<text x="84" y="266" font-size="12.5" fill="#1f2328" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace" xml:space="preserve">    """把文本写入文件，已存在会覆盖…"""</text>
+<line x1="110" y1="294" x2="110" y2="342" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
+<text x="136" y="312" font-size="12.5" fill="#0b6bcb" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace" xml:space="preserve">Tool(read_file, params={...})</text>
+<text x="136" y="334" font-size="12.5" fill="#6b7280" text-anchor="start" xml:space="preserve">签名定参数，docstring 第一行当描述，参数含义人写</text>
+<rect x="60" y="348" width="470" height="104" rx="10" fill="#ffffff" stroke="#c9ced6" stroke-width="1.5"/>
+<text x="84" y="382" font-size="16.5" fill="#1f2328" text-anchor="start" font-weight="600" xml:space="preserve">Tool</text>
+<text x="84" y="416" font-size="12.5" fill="#6b7280" text-anchor="start" xml:space="preserve">一个工具 = 普通函数 + 一小段人写的语义</text>
+<text x="84" y="440" font-size="12.5" fill="#1f2328" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace" xml:space="preserve">.schema = {name, description, parameters, required}</text>
+<line x1="110" y1="456" x2="110" y2="496" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
+<text x="136" y="482" font-size="12.5" fill="#0b6bcb" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace" xml:space="preserve">ToolBox(read_tool, write_tool)　装起来</text>
+<rect x="60" y="502" width="470" height="186" rx="10" fill="#f7f9fc" stroke="#0b6bcb" stroke-width="1.5"/>
+<text x="84" y="536" font-size="16.5" fill="#1f2328" text-anchor="start" font-weight="600" xml:space="preserve">ToolBox</text>
+<text x="84" y="570" font-size="12.5" fill="#1f2328" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace" xml:space="preserve">describe()  →  N 份 schema 拼成一段 JSON</text>
+<text x="84" y="596" font-size="12.5" fill="#1f2328" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace" xml:space="preserve">call(name, arguments)  →  按名字找 Tool</text>
+<text x="84" y="622" font-size="12.5" fill="#1f2328" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace" xml:space="preserve">        →  fn(**arguments)  →  字符串</text>
+<rect x="800" y="470" width="380" height="240" rx="10" fill="#ffffff" stroke="#c9ced6" stroke-width="1.5"/>
+<text x="824" y="504" font-size="16.5" fill="#1f2328" text-anchor="start" font-weight="600" xml:space="preserve">LLM</text>
+<text x="824" y="538" font-size="12.5" fill="#6b7280" text-anchor="start" xml:space="preserve">只读写文本，不知道 Tool 和 ToolBox</text>
+<text x="824" y="562" font-size="12.5" fill="#6b7280" text-anchor="start" xml:space="preserve">system 里看到的是 describe() 的结果</text>
+<text x="824" y="586" font-size="12.5" fill="#1f2328" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace" xml:space="preserve">输出的是 {"name", "arguments"}</text>
+<line x1="530" y1="556" x2="800" y2="556" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
+<text x="665" y="542" font-size="12.5" fill="#1f2328" text-anchor="middle" xml:space="preserve">describe() 的 JSON</text>
+<text x="665" y="576" font-size="12.5" fill="#6b7280" text-anchor="middle" xml:space="preserve">拼进 system</text>
+<line x1="800" y1="620" x2="530" y2="620" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
+<text x="665" y="606" font-size="12.5" fill="#1f2328" text-anchor="middle" xml:space="preserve">assistant 的 tool 块</text>
+<text x="665" y="640" font-size="12.5" fill="#6b7280" text-anchor="middle" xml:space="preserve">{"name", "arguments"}</text>
+<line x1="530" y1="684" x2="800" y2="684" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
+<text x="665" y="670" font-size="12.5" fill="#1f2328" text-anchor="middle" xml:space="preserve">call() 把结果拼成</text>
+<text x="665" y="704" font-size="12.5" fill="#6b7280" text-anchor="middle" xml:space="preserve">user 消息回传</text></svg>

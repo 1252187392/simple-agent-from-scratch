@@ -247,6 +247,11 @@ md(r"""### ToolBox：工具和模型的中间层
 - `describe()` 把 N 个 `Tool.schema` 拼成一段文本，塞进 `system`
 - `call(name, arguments)` 拿模型给的字符串查表，执行对应的工具并把结果变回字符串""")
 
+# 图：四样东西的关系
+md(r"""![函数、Tool、ToolBox、LLM 的关系](images/fig3-tool-layers.png)
+
+回到四样东西的关系：普通函数被 `Tool` 包一层，签名变成参数声明，docstring 变成工具描述；`ToolBox` 把 N 个工具的 schema 拼成一段文本交给 `describe()`，把模型输出的名字和参数交给 `call()`；模型那头从头到尾只收发字符串。""")
+
 # cell 12 · markdown
 md(r"""### 例子：两个工具""")
 
