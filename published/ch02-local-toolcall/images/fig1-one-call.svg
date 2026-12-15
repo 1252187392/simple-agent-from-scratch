@@ -8,14 +8,14 @@
 <text x="880" y="123" font-size="16.5" font-weight="600" fill="#1f2328" text-anchor="middle">你的进程</text>
 <text x="880" y="142" font-size="12" fill="#6b7280" text-anchor="middle">解析 / 执行 / 回灌</text>
 <line x1="880" y1="154" x2="880" y2="654" stroke="#c9ced6" stroke-width="1.5" stroke-dasharray="5 6"/>
-<line x1="350" y1="212" x2="880" y2="212" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
-<circle cx="350" cy="212" r="12" fill="#0b6bcb"/>
-<text x="350" y="216" font-size="12" fill="#fff" text-anchor="middle" font-weight="600">1</text>
+<line x1="880" y1="212" x2="350" y2="212" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
+<circle cx="880" cy="212" r="12" fill="#0b6bcb"/>
+<text x="880" y="216" font-size="12" fill="#fff" text-anchor="middle" font-weight="600">1</text>
 <text x="615" y="181" font-size="13.5" fill="#1f2328" text-anchor="middle">system：工具声明</text>
 <text x="615" y="200" font-size="13.5" fill="#1f2328" text-anchor="middle">user：notes.txt 第一行写了什么？</text>
-<line x1="880" y1="304" x2="350" y2="304" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
-<circle cx="880" cy="304" r="12" fill="#0b6bcb"/>
-<text x="880" y="308" font-size="12" fill="#fff" text-anchor="middle" font-weight="600">2</text>
+<line x1="350" y1="304" x2="880" y2="304" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
+<circle cx="350" cy="304" r="12" fill="#0b6bcb"/>
+<text x="350" y="308" font-size="12" fill="#fff" text-anchor="middle" font-weight="600">2</text>
 <text x="615" y="292" font-size="13.5" fill="#1f2328" text-anchor="middle">assistant：一段纯文本，没有任何东西被执行</text>
 <text x="615" y="324" font-size="12" fill="#0b6bcb" font-family="'SF Mono','Menlo','Consolas',monospace" text-anchor="middle">```tool {"name":"read_file","arguments":{"path":"notes.txt"}} ```</text>
 <circle cx="880" cy="376" r="12" fill="#0b6bcb"/>
@@ -25,12 +25,12 @@
 <text x="922" y="417" font-size="13" fill="#1f2328">在本地调 read_file(path="notes.txt")</text>
 <text x="922" y="438" font-size="13" fill="#1f2328">把返回值拼成一条新消息</text>
 <text x="922" y="461" font-size="12" fill="#0b6bcb" font-family="'SF Mono','Menlo','Consolas',monospace">content = f"工具结果：{result}"</text>
-<line x1="350" y1="541" x2="880" y2="541" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
-<circle cx="350" cy="541" r="12" fill="#0b6bcb"/>
-<text x="350" y="545" font-size="12" fill="#fff" text-anchor="middle" font-weight="600">4</text>
+<line x1="880" y1="541" x2="350" y2="541" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
+<circle cx="880" cy="541" r="12" fill="#0b6bcb"/>
+<text x="880" y="545" font-size="12" fill="#fff" text-anchor="middle" font-weight="600">4</text>
 <text x="615" y="529" font-size="13.5" fill="#1f2328" text-anchor="middle">user：工具结果：项目：agent-from-scratch / 预算：128 元 …</text>
 <text x="615" y="561" font-size="12" fill="#0b6bcb" font-family="'SF Mono','Menlo','Consolas',monospace" text-anchor="middle">role 还是 user，不是 tool</text>
-<line x1="880" y1="633" x2="350" y2="633" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
-<circle cx="880" cy="633" r="12" fill="#0b6bcb"/>
-<text x="880" y="637" font-size="12" fill="#fff" text-anchor="middle" font-weight="600">5</text>
+<line x1="350" y1="633" x2="880" y2="633" stroke="#1f2328" stroke-width="1.5" marker-end="url(#arw)"/>
+<circle cx="350" cy="633" r="12" fill="#0b6bcb"/>
+<text x="350" y="637" font-size="12" fill="#fff" text-anchor="middle" font-weight="600">5</text>
 <text x="615" y="621" font-size="13.5" fill="#1f2328" text-anchor="middle">assistant：第一行是「项目：agent-from-scratch」</text></svg>
