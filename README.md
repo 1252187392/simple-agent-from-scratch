@@ -14,8 +14,9 @@ published/                 最终产物，面向读者
     article.md
     code/
     notebook.ipynb
-  ch03-agent-loop/         第 3 篇：循环与终止（在建）
-    code/                  阶段 2 代码（agent.py + step1–step6）
+  ch03-agent-loop/         第 3 篇：循环与终止
+    article.md             正文
+    code/                  agent.py + step1–step6
     notebook.ipynb
     images/
   aux01-provider/          番外：多协议封装
@@ -51,7 +52,7 @@ scratch/                   一次性探测脚本（不提交）
 |---|---|
 | `published/ch01-llm-api/` | LLM 调用需要知道的事儿 |
 | `published/ch02-local-toolcall/` | 不用 tools 参数，自己实现工具调用 |
-| `published/ch03-agent-loop/` | 循环与终止（在建） |
+| `published/ch03-agent-loop/` | 循环与终止 |
 | `published/aux01-provider/` | 把两套 LLM 协议封装成一个 provider |
 
 ## 跑起来
