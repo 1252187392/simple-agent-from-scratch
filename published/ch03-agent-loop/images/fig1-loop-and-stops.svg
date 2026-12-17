@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="700" viewBox="0 0 1240 700" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif"><rect width="1240" height="700" fill="#ffffff"/>
+<defs><marker id="arw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#1f2328"/></marker><marker id="arwB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#0b6bcb"/></marker></defs>
+<text x="60" y="52" font-size="25" fill="#1f2328" font-weight="600" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">一个最小 agent loop，和它该有的终止状态</text>
+<text x="60" y="80" font-size="14" fill="#6b7280" font-weight="400" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">循环本体只有四个要件；把「停」当一等公民，是状态枚举而不是一个 bool</text>
+<rect x="70" y="130" width="180" height="78" rx="10" fill="#ffffff" stroke="#c9ced6" stroke-width="1.6"/>
+<text x="160.0" y="163.0" font-size="16" font-weight="600" fill="#1f2328" text-anchor="middle">messages</text>
+<text x="160.0" y="185.0" font-size="12" fill="#6b7280" text-anchor="middle">状态：只追加不改写</text>
+<rect x="320" y="130" width="180" height="78" rx="10" fill="#ffffff" stroke="#c9ced6" stroke-width="1.6"/>
+<text x="410.0" y="163.0" font-size="16" font-weight="600" fill="#1f2328" text-anchor="middle">chat(messages)</text>
+<text x="410.0" y="185.0" font-size="12" fill="#6b7280" text-anchor="middle">一次模型调用 = 一步</text>
+<rect x="570" y="130" width="170" height="78" rx="10" fill="#ffffff" stroke="#c9ced6" stroke-width="1.6"/>
+<text x="655.0" y="163.0" font-size="16" font-weight="600" fill="#1f2328" text-anchor="middle">终止判定</text>
+<text x="655.0" y="185.0" font-size="12" fill="#6b7280" text-anchor="middle">先看 finish_reason</text>
+<line x1="250" y1="169" x2="314" y2="169" stroke="#1f2328" stroke-width="1.8" marker-end="url(#arw)"/>
+<line x1="500" y1="169" x2="564" y2="169" stroke="#1f2328" stroke-width="1.8" marker-end="url(#arw)"/>
+<rect x="320" y="290" width="180" height="78" rx="10" fill="#ffffff" stroke="#c9ced6" stroke-width="1.6"/>
+<text x="410.0" y="323.0" font-size="16" font-weight="600" fill="#1f2328" text-anchor="middle">执行工具</text>
+<text x="410.0" y="345.0" font-size="12" fill="#6b7280" text-anchor="middle">ToolBox.call(name, args)</text>
+<path d="M 630 208 L 630 250 L 410 250 L 410 284" fill="none" stroke="#1f2328" stroke-width="1.8" marker-end="url(#arw)"/>
+<text x="520" y="242" font-size="12" fill="#6b7280" font-weight="400" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">有工具调用</text>
+<path d="M 320 329 C 190 329, 160 290, 160 214" fill="none" stroke="#0b6bcb" stroke-width="1.8" marker-end="url(#arwB)"/>
+<text x="182" y="300" font-size="12" fill="#0b6bcb" font-weight="400" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">回灌 user 消息</text>
+<rect x="570" y="290" width="170" height="78" rx="10" fill="#ffffff" stroke="#1a7f37" stroke-width="1.6"/>
+<text x="655.0" y="323.0" font-size="16" font-weight="600" fill="#1f2328" text-anchor="middle">完成</text>
+<text x="655.0" y="345.0" font-size="12" fill="#6b7280" text-anchor="middle">框架约定，不是语义保证</text>
+<line x1="655" y1="208" x2="655" y2="284" stroke="#1f2328" stroke-width="1.8" marker-end="url(#arw)"/>
+<text x="663" y="240" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">无工具调用</text>
+<rect x="790" y="120" width="390" height="258" rx="12" fill="#f6f8fa" stroke="#c9ced6" stroke-width="1.4"/>
+<text x="810" y="152" font-size="13" fill="#6b7280" font-weight="600" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">循环的判定顺序（code/agent.py）</text>
+<text x="810" y="182" font-size="11.5" fill="#1f2328" font-weight="400" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace">for step in range(1, max_steps + 1):</text>
+<text x="810" y="200" font-size="11.5" fill="#1f2328" font-weight="400" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace">    if 预算已用完:      return 预算超限</text>
+<text x="810" y="218" font-size="11.5" fill="#1f2328" font-weight="400" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace">    r = chat(messages, max_tokens=...)</text>
+<text x="810" y="236" font-size="11.5" fill="#1f2328" font-weight="400" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace">    if r.finish_reason == "length":</text>
+<text x="810" y="254" font-size="11.5" fill="#1f2328" font-weight="400" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace">        return 被截断          # 先看这个</text>
+<text x="810" y="272" font-size="11.5" fill="#1f2328" font-weight="400" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace">    call = extract_call(r.content)</text>
+<text x="810" y="290" font-size="11.5" fill="#1f2328" font-weight="400" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace">    if call 解析失败:   return 解析失败</text>
+<text x="810" y="308" font-size="11.5" fill="#1f2328" font-weight="400" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace">    if call is None:    return 完成</text>
+<text x="810" y="326" font-size="11.5" fill="#1f2328" font-weight="400" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace">    if 同一调用 × N:    return 无进展</text>
+<text x="810" y="344" font-size="11.5" fill="#1f2328" font-weight="400" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace">    messages.append(执行结果回灌)</text>
+<text x="810" y="362" font-size="11.5" fill="#1f2328" font-weight="400" text-anchor="start" font-family="'SF Mono','Menlo','Consolas',monospace">return 达到步数上限            # 不是成功</text>
+<text x="60" y="393" font-size="14" fill="#6b7280" font-weight="600" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">外部上限 / 异常：不是「完成」，也不该自动重试</text>
+<rect x="60" y="405" width="250" height="66" rx="10" fill="#fff" stroke="#c9ced6" stroke-width="1.4"/>
+<text x="76" y="432" font-size="15" fill="#1f2328" font-weight="600" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">达到步数上限</text>
+<text x="76" y="454" font-size="11.5" fill="#6b7280" font-weight="400" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">max_steps 次模型调用用完</text>
+<rect x="324" y="405" width="250" height="66" rx="10" fill="#fff" stroke="#c9ced6" stroke-width="1.4"/>
+<text x="340" y="432" font-size="15" fill="#1f2328" font-weight="600" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">被截断</text>
+<text x="340" y="454" font-size="11.5" fill="#6b7280" font-weight="400" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">finish_reason == "length"</text>
+<rect x="588" y="405" width="250" height="66" rx="10" fill="#fff" stroke="#c9ced6" stroke-width="1.4"/>
+<text x="604" y="432" font-size="15" fill="#1f2328" font-weight="600" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">解析失败</text>
+<text x="604" y="454" font-size="11.5" fill="#6b7280" font-weight="400" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">有 tool 块但 JSON 不完整</text>
+<rect x="60" y="485" width="250" height="66" rx="10" fill="#fff" stroke="#c9ced6" stroke-width="1.4"/>
+<text x="76" y="512" font-size="15" fill="#1f2328" font-weight="600" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">无进展</text>
+<text x="76" y="534" font-size="11.5" fill="#6b7280" font-weight="400" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">同一 (name, args) 连续 N 次</text>
+<rect x="324" y="485" width="250" height="66" rx="10" fill="#fff" stroke="#c9ced6" stroke-width="1.4"/>
+<text x="340" y="512" font-size="15" fill="#1f2328" font-weight="600" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">预算超限</text>
+<text x="340" y="534" font-size="11.5" fill="#6b7280" font-weight="400" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">累计 token 达到预算（调用前检查）</text>
+<rect x="588" y="485" width="250" height="66" rx="10" fill="#fff" stroke="#c9ced6" stroke-width="1.4"/>
+<text x="604" y="512" font-size="15" fill="#1f2328" font-weight="600" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">出错</text>
+<text x="604" y="534" font-size="11.5" fill="#6b7280" font-weight="400" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">HTTP / 网络异常</text>
+<text x="60" y="640" font-size="13" fill="#6b7280" font-weight="400" text-anchor="start" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">触顶时保留现场：列出已执行的工具调用与副作用；KPI 不是「跑完」，是「停在可解释的地方」。</text></svg>

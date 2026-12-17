@@ -15,7 +15,9 @@ published/                 最终产物，面向读者
     code/
     notebook.ipynb
   ch03-agent-loop/         第 3 篇：循环与终止（在建）
-    code/step1_loop.py
+    code/                  阶段 2 代码（agent.py + step1–step6）
+    notebook.ipynb
+    images/
   aux01-provider/          番外：多协议封装
     article.md
     code/
@@ -30,6 +32,8 @@ drafts/                    过程产物
 tools/                     生成与校验脚本
   gen_notebook.py          重新生成第 1 篇 notebook（会真跑一遍 API）
   gen_notebook_ch02.py     重新生成第 2 篇 notebook
+  gen_notebook_ch03.py     重新生成第 3 篇 notebook
+  gen_figures_ch03.py      生成第 3 篇配图
   render_preview.py        把各章文章渲染成 HTML 预览
   check_md.py              校验 markdown 结构
 
@@ -72,6 +76,19 @@ python step2_parse.py          # 解析器对比，不调 API
 python step3_formats.py        # 三种格式 x 6 任务 x 3 次，约 7 分钟
 python step4_guard.py          # --a / --b / --c 三组守格式实验
 python step5_many_tools.py     # 工具数量、参数语义、并行块
+```
+
+第 3 篇：
+
+```bash
+cd published/ch03-agent-loop/code
+python step1_loop.py        # E1 正常多步任务（循环四要件跑通）
+python step2_max_steps.py   # E2 max_steps 上限砍断正常任务
+python step3_truncation.py  # E3 max_tokens 截断（关/开思考对照）
+python step4_no_action.py   # E4 只说不做（无工具调用被当完成）
+python step5_no_progress.py # E5 重复调用 / 工具异常
+python step6_budget.py      # E6 token 预算上限
+python agent.py             # 不调 API，打印状态枚举与可用工具
 ```
 
 notebook：
